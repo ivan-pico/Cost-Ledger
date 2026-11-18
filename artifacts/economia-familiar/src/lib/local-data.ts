@@ -37,6 +37,17 @@ function persist(users: UsuarioIndexado[]) { localStorage.setItem(KEY_INDEX,JSON
 export async function identidadHash(alias: string, correo: string) {
   return digest(`${alias.normalize('NFKC').trim().toLocaleLowerCase('es')}|${correo.trim().toLocaleLowerCase('es')}`);
 }
+function guardarSesion(user: {id:string;alias:string}) {
+  localStorage.setItem(KEY_SESSION,JSON.stringify(user));
+  sessionStorage.removeItem(KEY_SESSION);
+}
+function leerSesion(raw: string|null): {id:string;alias:string}|null {
+  if(!raw)return null;
+  try {
+    const value=JSON.parse(raw);
+    return value&&typeof value.id==='string'&&typeof value.alias==='string'?{id:value.id,alias:value.alias}:null;
+  } catch { return null; }
+}
 export async function existeUsuario(alias: string, correo: string) {
   const h=await identidadHash(alias,correo); return index().some(u=>u.hash===h);
 }
@@ -47,7 +58,7 @@ export async function crearUsuario(alias: string, correo: string) {
   const id=crypto.randomUUID();
   const crypt=await cipher(JSON.stringify(datosVacios()),alias);
   users.push({id,hash,...crypt}); persist(users);
-  sessionStorage.setItem(KEY_SESSION,JSON.stringify({id,alias}));
+  guardarSesion({id,alias});
   return {id,alias};
 }
 export async function accederUsuario(alias: string, correo: string) {
@@ -55,13 +66,22 @@ export async function accederUsuario(alias: string, correo: string) {
   const user=index().find(u=>u.hash===h);
   if(!user) throw new Error('No encontramos esa combinación. Puedes crear un usuario nuevo.');
   await decipher(user,alias);
-  sessionStorage.setItem(KEY_SESSION,JSON.stringify({id:user.id,alias}));
+  guardarSesion({id:user.id,alias});
   return {id:user.id,alias};
 }
 export function sesionActual(): {id:string;alias:string}|null {
-  try { return JSON.parse(sessionStorage.getItem(KEY_SESSION)||'null'); } catch { return null; }
+  try {
+    const stored=localStorage.getItem(KEY_SESSION);
+    if(stored)return leerSesion(stored);
+    const legacy=leerSesion(sessionStorage.getItem(KEY_SESSION));
+    if(legacy)guardarSesion(legacy);
+    return legacy;
+  } catch { return null; }
 }
-export function cerrarSesion() { sessionStorage.removeItem(KEY_SESSION); }
+export function cerrarSesion() {
+  localStorage.removeItem(KEY_SESSION);
+  sessionStorage.removeItem(KEY_SESSION);
+}
 export async function cargarDatos(id: string, alias: string): Promise<DatosUsuario> {
   const user=index().find(u=>u.id===id);
   if(!user) throw new Error('No se encontró el espacio local de este usuario.');
