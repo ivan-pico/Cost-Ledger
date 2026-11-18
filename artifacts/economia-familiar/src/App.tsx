@@ -335,11 +335,37 @@ function Dashboard({data,update,show,remove,deleted,undo}:{data:DatosUsuario;upd
   const [start,setStart]=useState(firstMonth()),[end,setEnd]=useState(lastMonth()),[view,setView]=useState<'gasto'|'ingreso'|'todos'>('todos');
   const [typeFilter,setTypeFilter]=useState('todos'),[categoryFilter,setCategoryFilter]=useState('todas'),[scopeFilter,setScopeFilter]=useState('todos'),[search,setSearch]=useState('');
   const [modal,setModal]=useState<Movimiento|null|false>(false),[showFilters,setShowFilters]=useState(false);
+  const setMonth=(value:string)=>{
+    const [year,month]=value.split('-').map(Number);
+    if(!year||!month)return;
+    setStart(dateKey(new Date(year,month-1,1)));
+    setEnd(dateKey(new Date(year,month,0)));
+  };
+  const setWeek=(value:string)=>{
+    if(!value)return;
+    const monday=new Date(`${value}T12:00:00`);
+    monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
+    const sunday=new Date(monday);
+    sunday.setDate(sunday.getDate()+6);
+    setStart(dateKey(monday));
+    setEnd(dateKey(sunday));
+  };
+  const shiftMonth=(amount:number)=>{
+    const date=new Date(`${start}T12:00:00`);
+    date.setDate(1);
+    date.setMonth(date.getMonth()+amount);
+    setMonth(`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`);
+  };
+  const shiftWeek=(amount:number)=>{
+    const date=new Date(`${start}T12:00:00`);
+    date.setDate(date.getDate()+amount*7);
+    setWeek(dateKey(date));
+  };
   const applyPeriod=(p:'semana'|'mes'|'año'|'rango')=>{
     setPeriod(p);const now=new Date();
     if(p==='mes'){setStart(firstMonth());setEnd(lastMonth());}
     if(p==='año'){setStart(`${now.getFullYear()}-01-01`);setEnd(`${now.getFullYear()}-12-31`);}
-    if(p==='semana'){const d=new Date(now);const day=(d.getDay()+6)%7;d.setDate(d.getDate()-day);setStart(dateKey(d));const last=new Date(d);last.setDate(last.getDate()+6);setEnd(dateKey(last));}
+    if(p==='semana')setWeek(dateKey(now));
   };
   const filtered=useMemo(()=>data.movimientos.filter(m=>
     m.fecha>=start&&m.fecha<=end&&
@@ -358,9 +384,34 @@ function Dashboard({data,update,show,remove,deleted,undo}:{data:DatosUsuario;upd
   const categories=data.categorias;
   const pendingMatches=deleted&&deleted.fecha>=start&&deleted.fecha<=end&&(typeFilter==='todos'||deleted.tipo===typeFilter)&&(categoryFilter==='todas'||deleted.categoriaId===categoryFilter)&&(scopeFilter==='todos'||(scopeFilter==='sin-ambito'?!deleted.ambitoId:deleted.ambitoId===scopeFilter))&&(!search||(deleted.nota||'').toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')))&&(view==='todos'||deleted.tipo===view);
   const list=[...filtered,...(pendingMatches&&deleted?[deleted]:[])].sort((a,b)=>b.fecha.localeCompare(a.fecha)||b.createdAt.localeCompare(a.createdAt));
+  const weekStart=new Date(`${start}T12:00:00`),weekEnd=new Date(`${end}T12:00:00`);
+  const weekLabel=weekStart.getMonth()===weekEnd.getMonth()&&weekStart.getFullYear()===weekEnd.getFullYear()
+    ?`Semana del ${weekStart.getDate()} al ${weekEnd.getDate()} de ${MONTHS[weekEnd.getMonth()]} de ${weekEnd.getFullYear()}`
+    :`Semana del ${formatoFecha(start)} al ${formatoFecha(end)}`;
   return <div className="page-enter">
     <div style={{display:'flex',alignItems:'flex-end',justifyContent:'space-between',gap:14,flexWrap:'wrap',marginBottom:22}}>
-      <div><div className="eyebrow">EL PANORAMA DE CASA</div><h1 className="display" style={{fontSize:'clamp(31px,5vw,42px)',margin:'4px 0 0'}}>Movimientos</h1><p style={{fontSize:13,color:'#737c73',margin:'5px 0 0',textTransform:'capitalize'}}>{MONTHS[new Date(`${start}T12:00:00`).getMonth()]} {start.slice(0,4)}{period==='rango'?` · ${formatoFecha(start)} — ${formatoFecha(end)}`:''}</p></div>
+      <div>
+        <div className="eyebrow">EL PANORAMA DE CASA</div>
+        <h1 className="display" style={{fontSize:'clamp(31px,5vw,42px)',margin:'4px 0 0'}}>Movimientos</h1>
+        {period==='mes'&&<div style={{display:'flex',alignItems:'center',gap:6,marginTop:5}} data-testid="month-period-control">
+          <button type="button" aria-label="Mes anterior" title="Mes anterior" onClick={()=>shiftMonth(-1)} className="button button-quiet" style={{minHeight:32,width:32,padding:0}} data-testid="button-period-previous"><ChevronLeft size={16}/></button>
+          <label style={{position:'relative',display:'inline-flex',alignItems:'center',gap:6,padding:'6px 8px',borderRadius:9,color:'#737c73',fontSize:13,fontWeight:600,cursor:'pointer'}}>
+            <CalendarDays size={14}/><span>{MONTHS[new Date(`${start}T12:00:00`).getMonth()]} {start.slice(0,4)}</span>
+            <input type="month" aria-label="Seleccionar mes" value={start.slice(0,7)} onChange={e=>setMonth(e.target.value)} style={{position:'absolute',inset:0,width:'100%',height:'100%',opacity:0,cursor:'pointer'}} data-testid="input-period-month"/>
+          </label>
+          <button type="button" aria-label="Mes siguiente" title="Mes siguiente" onClick={()=>shiftMonth(1)} className="button button-quiet" style={{minHeight:32,width:32,padding:0}} data-testid="button-period-next"><ChevronRight size={16}/></button>
+        </div>}
+        {period==='semana'&&<div style={{display:'flex',alignItems:'center',gap:6,marginTop:5}} data-testid="week-period-control">
+          <button type="button" aria-label="Semana anterior" title="Semana anterior" onClick={()=>shiftWeek(-1)} className="button button-quiet" style={{minHeight:32,width:32,padding:0}} data-testid="button-period-previous"><ChevronLeft size={16}/></button>
+          <label style={{position:'relative',display:'inline-flex',alignItems:'center',gap:6,padding:'6px 8px',borderRadius:9,color:'#737c73',fontSize:13,fontWeight:600,cursor:'pointer'}}>
+            <CalendarDays size={14}/><span>{weekLabel}</span>
+            <input type="date" aria-label="Seleccionar una fecha de la semana" value={start} onChange={e=>setWeek(e.target.value)} style={{position:'absolute',inset:0,width:'100%',height:'100%',opacity:0,cursor:'pointer'}} data-testid="input-period-week"/>
+          </label>
+          <button type="button" aria-label="Semana siguiente" title="Semana siguiente" onClick={()=>shiftWeek(1)} className="button button-quiet" style={{minHeight:32,width:32,padding:0}} data-testid="button-period-next"><ChevronRight size={16}/></button>
+        </div>}
+        {period==='año'&&<p style={{fontSize:13,color:'#737c73',margin:'5px 0 0'}} data-testid="text-period-label">{start.slice(0,4)}</p>}
+        {period==='rango'&&<p style={{fontSize:13,color:'#737c73',margin:'5px 0 0',textTransform:'capitalize'}} data-testid="text-period-label">{MONTHS[new Date(`${start}T12:00:00`).getMonth()]} {start.slice(0,4)} · {formatoFecha(start)} — {formatoFecha(end)}</p>}
+      </div>
       <button className="button button-primary" onClick={()=>setModal(null)} data-testid="button-add-movement"><Plus size={17}/> Añadir movimiento</button>
     </div>
     <section className="surface" style={{padding:'clamp(16px,3vw,25px)',marginBottom:16}}>
