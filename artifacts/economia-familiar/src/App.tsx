@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Route, Switch, Link, useLocation, Router as WouterRouter } from 'wouter';
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, CreditCard, Download, FileArchive, FileSpreadsheet, FileText, Filter, FolderOpen, LogOut, Pencil, Plus, RotateCcw, Settings2, ShieldCheck, Trash2, Upload, Wallet, X } from 'lucide-react';
 import {
@@ -36,8 +37,8 @@ function useLocalData(user:User|null){
   const retrySave=()=>{if(user)void guardarDatos(user.id,user.alias,ref.current).then(()=>setSaveError(null)).catch(e=>setSaveError(e instanceof Error?e.message:'No se pudieron guardar los cambios.'));};
   return {data,loading,readyFor,loadError,saveError,retry:()=>setLoadAttempt(n=>n+1),retrySave,update,replace:(d:DatosUsuario)=>{ref.current=d;setData(d);if(user)void guardarDatos(user.id,user.alias,d).then(()=>setSaveError(null)).catch(e=>setSaveError(e instanceof Error?e.message:'No se pudieron guardar los cambios.'));}};
 }
-function generarPendientes(data:DatosUsuario):DatosUsuario{
-  const out={...data,movimientos:[...data.movimientos]};const now=hoyISO();
+function generarPendientes(data:DatosUsuario,hasta=hoyISO()):DatosUsuario{
+  const out={...data,movimientos:[...data.movimientos]};const now=hasta;
   for(const rule of data.reglas.filter(r=>r.activa)){
     const scheduled=fechasProgramadas(rule,now);
     const allInstallments=rule.fechaFin?fechasProgramadas(rule,rule.fechaFin):[];
@@ -122,9 +123,43 @@ function Navigation({path,alias,logout}:{path:string;alias:string;logout:()=>voi
 function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)=>DatosUsuario)=>void;show:(s:string,k?:'success'|'error')=>void}){
   const [debtEdit,setDebtEdit]=useState<Regla|null|false>(false);
   const saveDebt=(debt:Regla)=>{
-    update(d=>({...d,reglas:debt.id&&d.reglas.some(r=>r.id===debt.id)?d.reglas.map(r=>r.id===debt.id?debt:r):[...d.reglas,debt]}));
+    const previous=data.reglas.find(r=>r.id===debt.id);
+    const linkedMovements=previous?data.movimientos.filter(m=>m.reglaId===debt.id):[];
+    const replacesMovements=Boolean(previous&&linkedMovements.length&&(
+      previous.tipo!==debt.tipo||
+      previous.importe!==debt.importe||
+      previous.importeTotal!==debt.importeTotal||
+      previous.categoriaId!==debt.categoriaId||
+      previous.frecuencia!==debt.frecuencia||
+      previous.fechaInicio!==debt.fechaInicio||
+      previous.fechaFin!==debt.fechaFin||
+      previous.diaEjecucion!==debt.diaEjecucion||
+      previous.nota!==debt.nota
+    ));
+    if(replacesMovements&&previous){
+      const count=linkedMovements.length;
+      const amountChange=previous.importe!==debt.importe
+        ?` El importe por cuota pasará de ${formatEUR(previous.importe)} a ${formatEUR(debt.importe)}.`
+        :previous.importeTotal!==debt.importeTotal
+          ?` El importe total pasará de ${previous.importeTotal===undefined?'sin total definido':formatEUR(previous.importeTotal)} a ${debt.importeTotal===undefined?'sin total definido':formatEUR(debt.importeTotal)}.`
+          :'';
+      const message=`Esta deuda tiene ${count} movimiento${count===1?'':'s'} automático${count===1?'':'s'} registrado${count===1?'':'s'}. Si continúas, se eliminarán y se volverán a crear con las nuevas fechas e importes.${amountChange} Los demás movimientos se conservarán. ¿Quieres continuar?`;
+      if(!window.confirm(message))return;
+    }
+    update(d=>{
+      const reglas=d.reglas.some(r=>r.id===debt.id)?d.reglas.map(r=>r.id===debt.id?debt:r):[...d.reglas,debt];
+      const movements=replacesMovements?d.movimientos.filter(m=>m.reglaId!==debt.id):d.movimientos;
+      const updated={...d,reglas,movimientos:movements};
+      if(!replacesMovements)return updated;
+      const cutoff=debt.activa
+        ?hoyISO()
+        :linkedMovements.reduce((latest,m)=>m.fecha>latest?m.fecha:latest,linkedMovements[0].fecha);
+      const rulesForRebuild=reglas.map(r=>r.id===debt.id?{...r,activa:true}:r);
+      const regenerated=generarPendientes({...updated,reglas:rulesForRebuild},cutoff);
+      return {...regenerated,reglas};
+    });
     setDebtEdit(false);
-    show('Pago periódico guardado. Se generarán sus movimientos pendientes.');
+    show(replacesMovements?'Deuda guardada. Sus movimientos se recalcularon con las nuevas fechas e importes.':'Pago periódico guardado. Se generarán sus movimientos pendientes.');
   };
   const toggleDebt=(id:string)=>update(d=>({...d,reglas:d.reglas.map(r=>r.id===id?{...r,activa:!r.activa}:r)}));
   const deleteDebt=(id:string)=>update(d=>({...d,reglas:d.reglas.filter(r=>r.id!==id)}));
@@ -142,7 +177,7 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
         </div>
         <DebtProgress debt={debt} data={data}/>
       </article>})}</div>}
-      <div style={{fontSize:12,color:'#727b72',marginTop:17,padding:13,borderRadius:12,background:'#f5f2ea'}}>Editar o eliminar una programación no altera movimientos que ya se hayan generado.</div>
+      <div style={{fontSize:12,color:'#727b72',marginTop:17,padding:13,borderRadius:12,background:'#f5f2ea'}}>Al cambiar fechas o datos del pago, te pediremos confirmación antes de recalcular sus movimientos. Al eliminar una programación, los movimientos ya registrados se conservan.</div>
     </section>
     {debtEdit!==false&&<RuleEditor rule={debtEdit||undefined} categories={data.categorias} onClose={()=>setDebtEdit(false)} onSave={saveDebt}/>}
   </div>;
@@ -276,7 +311,7 @@ function QuickEntry({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsu
 type ModalProps={title:string;onClose:()=>void;children:ReactNode;subtitle?:string};
 function Modal({title,onClose,children,subtitle}:ModalProps){
   useEffect(()=>{const onKey=(e:KeyboardEvent)=>e.key==='Escape'&&onClose();window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[onClose]);
-  return <div className="modal-backdrop" onMouseDown={e=>e.target===e.currentTarget&&onClose()}><section className="modal" role="dialog" aria-modal="true" aria-label={title}><div style={{display:'flex',justifyContent:'space-between',gap:15,alignItems:'flex-start',marginBottom:20}}><div><h2 className="display" style={{fontSize:26,margin:0}}>{title}</h2>{subtitle&&<p style={{fontSize:13,color:'#727c73',margin:'6px 0 0'}}>{subtitle}</p>}</div><button onClick={onClose} aria-label="Cerrar diálogo" data-testid="button-close-modal" className="button button-quiet" style={{minHeight:38,padding:'0 10px'}}><X size={17}/></button></div>{children}</section></div>;
+  return createPortal(<div className="modal-backdrop" onMouseDown={e=>e.target===e.currentTarget&&onClose()}><section className="modal" role="dialog" aria-modal="true" aria-label={title}><div style={{display:'flex',justifyContent:'space-between',gap:15,alignItems:'flex-start',marginBottom:20}}><div><h2 className="display" style={{fontSize:26,margin:0}}>{title}</h2>{subtitle&&<p style={{fontSize:13,color:'#727c73',margin:'6px 0 0'}}>{subtitle}</p>}</div><button onClick={onClose} aria-label="Cerrar diálogo" data-testid="button-close-modal" className="button button-quiet" style={{minHeight:38,padding:'0 10px'}}><X size={17}/></button></div>{children}</section></div>,document.body);
 }
 type MovementFormProps={data:DatosUsuario;initial?:Movimiento;onSave:(m:Movimiento)=>void;onClose:()=>void};
 function MovementForm({data,initial,onSave,onClose}:MovementFormProps){
@@ -620,7 +655,7 @@ function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Cat
     if(!safeAmount(installmentAmount.toFixed(2))){alert('El importe calculado por cuota debe ser mayor que cero.');return;}
     onSave({id:rule?.id||nuevoId(),tipo:type,importe:installmentAmount,importeTotal:end?totalValue:undefined,categoriaId:category||undefined,frecuencia:frequency,fechaInicio:start,fechaFin:end||undefined,diaEjecucion:Number(day),nota:note.trim()||undefined,activa:active});
   };
-  return <Modal title={rule?'Editar pago periódico':'Nueva deuda o movimiento periódico'} subtitle="Los movimientos ya generados no cambiarán." onClose={onClose}>
+  return <Modal title={rule?'Editar pago periódico':'Nueva deuda o movimiento periódico'} subtitle="Si editas una deuda con movimientos asociados, pediremos confirmación antes de recalcularlos." onClose={onClose}>
     <form onSubmit={submit}>
       <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:11}}>
         <label><span className="field-label">Frecuencia</span><select className="field" value={frequency} onChange={e=>{const value=e.target.value as Regla['frecuencia'];setFrequency(value);if(value==='semanal')setDay(String((new Date().getDay()+6)%7+1));}} data-testid="select-rule-frequency"><option value="diaria">Diaria</option><option value="semanal">Semanal</option><option value="mensual">Mensual</option><option value="anual">Anual</option></select></label>
