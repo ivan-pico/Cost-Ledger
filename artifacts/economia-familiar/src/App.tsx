@@ -167,7 +167,7 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
           ?` El importe total pasará de ${previous.importeTotal===undefined?'sin total definido':formatEUR(previous.importeTotal)} a ${debt.importeTotal===undefined?'sin total definido':formatEUR(debt.importeTotal)}.`
           :'';
       const kept=editedMovements.length
-        ?` Los ${editedMovements.length} movimiento${editedMovements.length===1?'':'s'} que editaste a mano se conservarán tal cual y su fecha no se volverá a generar.`
+        ?(editedMovements.length===1?' El movimiento que editaste a mano se conservará tal cual y su fecha no se volverá a generar.':` Los ${editedMovements.length} movimientos que editaste a mano se conservarán tal cual y sus fechas no se volverán a generar.`)
         :'';
       const message=`Este pago tiene ${linkedMovements.length} movimiento${linkedMovements.length===1?'':'s'} automático${linkedMovements.length===1?'':'s'} registrado${linkedMovements.length===1?'':'s'}. Si continúas, se eliminarán ${count} y se volverán a crear con las nuevas fechas e importes.${kept}${amountChange} Los demás movimientos se conservarán. ¿Quieres continuar?`;
       if(!window.confirm(message))return;
