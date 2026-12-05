@@ -461,13 +461,14 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
         });
         const scopes=[...data.ambitos],scopeIds=new Map<string,string>();
         incoming.ambitos.forEach(a=>{const same=scopes.find(x=>x.id===a.id);const target=same?(same.nombre===a.nombre?same.id:nuevoId()):a.id;scopeIds.set(a.id,target);if(!scopes.some(x=>x.id===target))scopes.push({...a,id:target});});
-        const rules=[...data.reglas],ruleIds=new Map<string,string>();
-        incoming.reglas.forEach(r=>{const target=rules.some(x=>x.id===r.id)?nuevoId():r.id;ruleIds.set(r.id,target);rules.push({...r,id:target,categoriaId:r.categoriaId?catIds.get(r.categoriaId):undefined});});
-        const existingIds=new Set(data.movimientos.map(m=>m.id));
-        const movs=incoming.movimientos.map(m=>{const id=existingIds.has(m.id)?nuevoId():m.id;existingIds.add(id);return {...m,id,categoriaId:m.categoriaId?catIds.get(m.categoriaId):undefined,ambitoId:m.ambitoId?scopeIds.get(m.ambitoId):undefined,reglaId:m.reglaId?ruleIds.get(m.reglaId)||m.reglaId:undefined};});
-        next={...data,categorias:cats,ambitos:scopes,movimientos:[...movs,...data.movimientos],reglas:rules};
+        // Mismo id = mismo registro: la copia importada sustituye al existente en vez de duplicarlo.
+        const rules=[...data.reglas],ruleIndex=new Map(rules.map((r,i)=>[r.id,i]));
+        incoming.reglas.forEach(r=>{const rule={...r,categoriaId:r.categoriaId?catIds.get(r.categoriaId):undefined};const i=ruleIndex.get(r.id);if(i!==undefined)rules[i]=rule;else{ruleIndex.set(r.id,rules.length);rules.push(rule);}});
+        const movs=[...data.movimientos],movIndex=new Map(movs.map((m,i)=>[m.id,i])),added:Movimiento[]=[];
+        incoming.movimientos.forEach(m=>{const mov={...m,categoriaId:m.categoriaId?catIds.get(m.categoriaId):undefined,ambitoId:m.ambitoId?scopeIds.get(m.ambitoId):undefined};const i=movIndex.get(m.id);if(i!==undefined)movs[i]=mov;else{movIndex.set(m.id,-1);added.push(mov);}});
+        next={...makeSnapshot(data),categorias:cats,ambitos:scopes,movimientos:[...added,...movs],reglas:rules};
       }
-      validarDatos(next);replace(next);setImportFile(null);show(importMode==='replace'?'Datos importados. La versión anterior quedó guardada.':'Datos agregados a tu espacio.');
+      validarDatos(next);replace(next);setImportFile(null);show(importMode==='replace'?'Datos importados. La versión anterior quedó guardada.':'Datos combinados. La versión anterior quedó guardada.');
     }catch(e){show(e instanceof Error?e.message:'No se pudo importar la copia. Tus datos siguen intactos.','error');}
     finally{setImportBusy(false);}
   };
@@ -532,7 +533,7 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
           <label className="field-label" htmlFor="backup-file">Archivo ZIP</label><input className="field" id="backup-file" type="file" accept=".zip,application/zip" onChange={e=>setImportFile(e.target.files?.[0]||null)} data-testid="input-backup-file"/>
           <label className="field-label" style={{marginTop:11}} htmlFor="backup-encrypted">Tipo de copia</label>
           <select className="field" id="backup-encrypted" value={importEncrypted?'encrypted':'plain'} onChange={e=>setImportEncrypted(e.target.value==='encrypted')} data-testid="select-backup-encryption"><option value="encrypted">Cifrada</option><option value="plain">Sin cifrar</option></select>
-          <label className="field-label" style={{marginTop:11}} htmlFor="backup-mode">Al importar</label><select className="field" id="backup-mode" value={importMode} onChange={e=>setImportMode(e.target.value as 'replace'|'add')} data-testid="select-import-mode"><option value="replace">Sustituir datos actuales</option><option value="add">Agregar a los datos actuales</option></select>
+          <label className="field-label" style={{marginTop:11}} htmlFor="backup-mode">Al importar</label><select className="field" id="backup-mode" value={importMode} onChange={e=>setImportMode(e.target.value as 'replace'|'add')} data-testid="select-import-mode"><option value="replace">Sustituir datos actuales</option><option value="add">Combinar con los datos actuales (los repetidos se actualizan)</option></select>
           {importEncrypted&&<><label className="field-label" style={{marginTop:11}} htmlFor="backup-alias">Alias usado para cifrar la copia</label><input className="field" id="backup-alias" required value={importAlias} onChange={e=>setImportAlias(e.target.value)} placeholder="Alias de la copia" data-testid="input-import-alias"/></>}
           <button className="button button-primary" disabled={!importFile||importBusy} style={{width:'100%',marginTop:13,opacity:(!importFile||importBusy)? .55:1}} onClick={importBackup} data-testid="button-import-backup">{importBusy?'Validando…':'Validar e importar'}</button>
         </div>
