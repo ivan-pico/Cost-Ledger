@@ -7,7 +7,7 @@ export interface Movimiento {
 export interface Categoria { id: string; nombre: string; icono: string; color: string; tipo: CategoriaTipo }
 export interface Ambito { id: string; nombre: string; archivado: boolean }
 export interface Regla {
-  id: string; tipo: Tipo; importe: number; categoriaId?: string;
+  id: string; tipo: Tipo; importe: number; importeTotal?: number; categoriaId?: string;
   frecuencia: 'diaria' | 'semanal' | 'mensual' | 'anual'; fechaInicio: string; fechaFin?: string;
   diaEjecucion?: number; nota?: string; activa: boolean;
 }

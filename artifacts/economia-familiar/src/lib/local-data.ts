@@ -37,6 +37,17 @@ function persist(users: UsuarioIndexado[]) { localStorage.setItem(KEY_INDEX,JSON
 export async function identidadHash(alias: string, correo: string) {
   return digest(`${alias.normalize('NFKC').trim().toLocaleLowerCase('es')}|${correo.trim().toLocaleLowerCase('es')}`);
 }
+function guardarSesion(user: {id:string;alias:string}) {
+  localStorage.setItem(KEY_SESSION,JSON.stringify(user));
+  sessionStorage.removeItem(KEY_SESSION);
+}
+function leerSesion(raw: string|null): {id:string;alias:string}|null {
+  if(!raw)return null;
+  try {
+    const value=JSON.parse(raw);
+    return value&&typeof value.id==='string'&&typeof value.alias==='string'?{id:value.id,alias:value.alias}:null;
+  } catch { return null; }
+}
 export async function existeUsuario(alias: string, correo: string) {
   const h=await identidadHash(alias,correo); return index().some(u=>u.hash===h);
 }
@@ -47,7 +58,7 @@ export async function crearUsuario(alias: string, correo: string) {
   const id=crypto.randomUUID();
   const crypt=await cipher(JSON.stringify(datosVacios()),alias);
   users.push({id,hash,...crypt}); persist(users);
-  sessionStorage.setItem(KEY_SESSION,JSON.stringify({id,alias}));
+  guardarSesion({id,alias});
   return {id,alias};
 }
 export async function accederUsuario(alias: string, correo: string) {
@@ -55,13 +66,22 @@ export async function accederUsuario(alias: string, correo: string) {
   const user=index().find(u=>u.hash===h);
   if(!user) throw new Error('No encontramos esa combinación. Puedes crear un usuario nuevo.');
   await decipher(user,alias);
-  sessionStorage.setItem(KEY_SESSION,JSON.stringify({id:user.id,alias}));
+  guardarSesion({id:user.id,alias});
   return {id:user.id,alias};
 }
 export function sesionActual(): {id:string;alias:string}|null {
-  try { return JSON.parse(sessionStorage.getItem(KEY_SESSION)||'null'); } catch { return null; }
+  try {
+    const stored=localStorage.getItem(KEY_SESSION);
+    if(stored)return leerSesion(stored);
+    const legacy=leerSesion(sessionStorage.getItem(KEY_SESSION));
+    if(legacy)guardarSesion(legacy);
+    return legacy;
+  } catch { return null; }
 }
-export function cerrarSesion() { sessionStorage.removeItem(KEY_SESSION); }
+export function cerrarSesion() {
+  localStorage.removeItem(KEY_SESSION);
+  sessionStorage.removeItem(KEY_SESSION);
+}
 export async function cargarDatos(id: string, alias: string): Promise<DatosUsuario> {
   const user=index().find(u=>u.id===id);
   if(!user) throw new Error('No se encontró el espacio local de este usuario.');
@@ -109,6 +129,6 @@ export function validarDatos(x: unknown): asserts x is DatosUsuario {
   if(d.categorias.some(c=>!c||typeof c.id!=='string'||!c.id||typeof c.nombre!=='string'||!c.nombre.trim()||!['gasto','ingreso','ambos'].includes(c.tipo)||typeof c.icono!=='string'||typeof c.color!=='string')) throw new Error('Hay categorías inválidas en la copia.');
   if(d.ambitos.some(a=>!a||typeof a.id!=='string'||!a.id||typeof a.nombre!=='string'||!a.nombre.trim()||typeof a.archivado!=='boolean')) throw new Error('Hay ámbitos inválidos en la copia.');
   if(d.movimientos.some(m=>!m||typeof m.id!=='string'||!m.id||!['ingreso','gasto'].includes(m.tipo)||!Number.isFinite(m.importe)||m.importe<=0||Math.abs(m.importe*100-Math.round(m.importe*100))>1e-8||!validDate(m.fecha)||!['manual','recurrente'].includes(m.origen)||(m.tipo==='gasto'&&!m.categoriaId)||Boolean(m.categoriaId&&!categories.has(m.categoriaId))||Boolean(m.ambitoId&&!scopes.has(m.ambitoId)))) throw new Error('Hay movimientos inválidos en la copia.');
-  if(d.reglas.some(r=>!r||typeof r.id!=='string'||!r.id||!['ingreso','gasto'].includes(r.tipo)||!Number.isFinite(r.importe)||r.importe<=0||Math.abs(r.importe*100-Math.round(r.importe*100))>1e-8||!['diaria','semanal','mensual','anual'].includes(r.frecuencia)||!validDate(r.fechaInicio)||(r.fechaFin&&!validDate(r.fechaFin))||(r.fechaFin&&r.fechaFin<r.fechaInicio)||(r.tipo==='gasto'&&!r.categoriaId)||Boolean(r.categoriaId&&!categories.has(r.categoriaId))||typeof r.activa!=='boolean'||(r.diaEjecucion!==undefined&&(!Number.isInteger(r.diaEjecucion)||r.diaEjecucion<0||r.diaEjecucion>31)))) throw new Error('Hay reglas recurrentes inválidas en la copia.');
+  if(d.reglas.some(r=>!r||typeof r.id!=='string'||!r.id||!['ingreso','gasto'].includes(r.tipo)||!Number.isFinite(r.importe)||r.importe<=0||Math.abs(r.importe*100-Math.round(r.importe*100))>1e-8||(r.importeTotal!==undefined&&(!Number.isFinite(r.importeTotal)||r.importeTotal<=0||Math.abs(r.importeTotal*100-Math.round(r.importeTotal*100))>1e-8))||!['diaria','semanal','mensual','anual'].includes(r.frecuencia)||!validDate(r.fechaInicio)||(r.fechaFin&&!validDate(r.fechaFin))||(r.fechaFin&&r.fechaFin<r.fechaInicio)||(r.tipo==='gasto'&&!r.categoriaId)||Boolean(r.categoriaId&&!categories.has(r.categoriaId))||typeof r.activa!=='boolean'||(r.diaEjecucion!==undefined&&(!Number.isInteger(r.diaEjecucion)||r.diaEjecucion<0||r.diaEjecucion>31)))) throw new Error('Hay deudas recurrentes inválidas en la copia.');
   if(d.versiones.some(v=>!v||typeof v.id!=='string'||!v.id||!validDate(String(v.fecha).slice(0,10))||typeof v.payload!=='string'||!Number.isFinite(v.size))) throw new Error('Hay versiones locales inválidas en la copia.');
 }

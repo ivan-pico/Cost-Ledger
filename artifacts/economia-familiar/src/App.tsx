@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Route, Switch, Link, useLocation, Router as WouterRouter } from 'wouter';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Download, FileArchive, FileSpreadsheet, FileText, Filter, FolderOpen, LogOut, Pencil, Plus, RotateCcw, Settings2, ShieldCheck, Trash2, Upload, Wallet, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, BarChart3, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, CreditCard, Download, FileArchive, FileSpreadsheet, FileText, Filter, FolderOpen, LogOut, Pencil, Plus, RotateCcw, Settings2, ShieldCheck, Trash2, Upload, Wallet, X } from 'lucide-react';
 import {
   accederUsuario, borrarUsuarioActual, cargarDatos, cerrarSesion, crearUsuario, guardarDatos, sesionActual,
   copiaClara, cifrarCopia, descifrarCopia, validarDatos
@@ -8,6 +9,7 @@ import {
 import { crearZip, crearXlsx, descargar, filasCSV, leerZip } from './lib/files';
 import { agregarMovimientos, leerMovimientos, marcarDuplicados, type Lectura } from './lib/importar';
 import { datosVacios, formatEUR, formatoFecha, hoyISO, nuevoId, type Ambito, type Categoria, type DatosUsuario, type Movimiento, type Regla, type Tipo, type VersionLocal } from './lib/model';
+import { fechasProgramadas, redondearCentimos } from './lib/schedule';
 
 type User = {id:string;alias:string};
 type Notice = {text:string;kind?:'success'|'error'};
@@ -36,32 +38,19 @@ function useLocalData(user:User|null){
   const retrySave=()=>{if(user)void guardarDatos(user.id,user.alias,ref.current).then(()=>setSaveError(null)).catch(e=>setSaveError(e instanceof Error?e.message:'No se pudieron guardar los cambios.'));};
   return {data,loading,readyFor,loadError,saveError,retry:()=>setLoadAttempt(n=>n+1),retrySave,update,replace:(d:DatosUsuario)=>{ref.current=d;setData(d);if(user)void guardarDatos(user.id,user.alias,d).then(()=>setSaveError(null)).catch(e=>setSaveError(e instanceof Error?e.message:'No se pudieron guardar los cambios.'));}};
 }
-function generarPendientes(data:DatosUsuario):DatosUsuario{
-  const out={...data,movimientos:[...data.movimientos]};const now=hoyISO();
+function generarPendientes(data:DatosUsuario,hasta=hoyISO()):DatosUsuario{
+  const out={...data,movimientos:[...data.movimientos]};const now=hasta;
   for(const rule of data.reglas.filter(r=>r.activa)){
-    const start=new Date(`${rule.fechaInicio}T12:00:00`),end=new Date(`${rule.fechaFin||now}T12:00:00`),todayDate=new Date(`${now}T12:00:00`);
-    const limit=end<todayDate?end:todayDate;if(start>limit)continue;
-    let first=new Date(start);
-    if(rule.frecuencia==='semanal'&&rule.diaEjecucion!==undefined){const weekDay=rule.diaEjecucion%7;first.setDate(first.getDate()+(weekDay-first.getDay()+7)%7);}
-    const monthDay=rule.diaEjecucion||start.getDate();
-    const yearMonth=rule.diaEjecucion?start.getMonth():start.getMonth();
-    for(let count=0;count<5000;count++){
-      const occurrence=new Date(first);
-      if(rule.frecuencia==='diaria')occurrence.setDate(first.getDate()+count);
-      if(rule.frecuencia==='semanal')occurrence.setDate(first.getDate()+count*7);
-      if(rule.frecuencia==='mensual'){
-        const monthIndex=start.getMonth()+count;const year=start.getFullYear()+Math.floor(monthIndex/12);const month=monthIndex%12;
-        occurrence.setFullYear(year,month,Math.min(monthDay,new Date(year,month+1,0).getDate()));
-      }
-      if(rule.frecuencia==='anual'){
-        const year=start.getFullYear()+count;occurrence.setFullYear(year,yearMonth,Math.min(monthDay,new Date(year,yearMonth+1,0).getDate()));
-      }
-      if(occurrence>limit)break;
-      const day=dateKey(occurrence);
-      if(occurrence<=limit&&occurrence>=start&&!out.movimientos.some(m=>m.reglaId===rule.id&&m.fecha===day)){
-        const nowIso=new Date().toISOString();
-        out.movimientos.push({id:`${rule.id}-${day}`,tipo:rule.tipo,importe:rule.importe,fecha:day,categoriaId:rule.categoriaId,nota:rule.nota,origen:'recurrente',reglaId:rule.id,createdAt:nowIso,updatedAt:nowIso});
-      }
+    const scheduled=fechasProgramadas(rule,now);
+    const allInstallments=rule.fechaFin?fechasProgramadas(rule,rule.fechaFin):[];
+    for(const day of scheduled){
+      if(out.movimientos.some(m=>m.reglaId===rule.id&&m.fecha===day))continue;
+      const isFinalInstallment=Boolean(rule.importeTotal&&rule.fechaFin&&allInstallments.length&&day===allInstallments.at(-1));
+      const amount=isFinalInstallment
+        ?redondearCentimos(rule.importeTotal!-rule.importe*(allInstallments.length-1))
+        :rule.importe;
+      const nowIso=new Date().toISOString();
+      out.movimientos.push({id:`${rule.id}-${day}`,tipo:rule.tipo,importe:Math.max(0.01,amount),fecha:day,categoriaId:rule.categoriaId,nota:rule.nota,origen:'recurrente',reglaId:rule.id,createdAt:nowIso,updatedAt:nowIso});
     }
   }
   return out;
@@ -97,6 +86,7 @@ function App(){
         <Route path="/"><Welcome onLogin={login}/></Route>
         <Route path="/registro"><QuickEntry data={data} update={update} show={show}/></Route>
         <Route path="/dashboard"><Dashboard data={data} update={update} show={show} remove={removeMovement} deleted={deleted} undo={undoDelete}/></Route>
+        <Route path="/deudas"><Debts data={data} update={update} show={show}/></Route>
         <Route path="/configuracion"><Settings data={data} update={update} replace={replace} user={user} show={show} onDeleted={()=>{setUser(null);setLoc('/');}}/></Route>
         <Route><NotFound/></Route>
       </Switch>}
@@ -118,7 +108,7 @@ function AuthorFooter({withNav}:{withNav:boolean}){
 }
 
 function Navigation({path,alias,logout}:{path:string;alias:string;logout:()=>void}){
-  const links=[{to:'/registro',label:'Anotar',icon:Plus},{to:'/dashboard',label:'Movimientos',icon:BarChart3},{to:'/configuracion',label:'Ajustes',icon:Settings2}];
+  const links=[{to:'/registro',label:'Anotar',icon:Plus},{to:'/dashboard',label:'Movimientos',icon:BarChart3},{to:'/deudas',label:'Deudas',icon:CreditCard},{to:'/configuracion',label:'Ajustes',icon:Settings2}];
   return <>
     <header style={{height:68,borderBottom:'1px solid hsl(var(--border))',background:'#f8f5ee',display:'flex',alignItems:'center',position:'sticky',top:0,zIndex:20}}>
       <div style={{width:'100%',maxWidth:1160,padding:'0 26px',margin:'0 auto',display:'flex',alignItems:'center',justifyContent:'space-between'}}>
@@ -136,10 +126,102 @@ function Navigation({path,alias,logout}:{path:string;alias:string;logout:()=>voi
       </div>
     </header>
     <nav className="mobile-nav" aria-label="Navegación principal móvil" style={{position:'fixed',zIndex:25,bottom:0,left:0,right:0,justifyContent:'space-around',padding:'9px 10px max(12px, env(safe-area-inset-bottom))',background:'#f8f5eef2',borderTop:'1px solid hsl(var(--border))',backdropFilter:'blur(14px)'}}>
-      {links.map(l=><Link key={l.to} href={l.to} data-testid={`mobile-nav-${l.to.slice(1)}`} className={path===l.to?'nav-active':''} style={{display:'flex',flexDirection:'column',alignItems:'center',gap:3,padding:'8px 16px',borderRadius:12,fontSize:10,fontWeight:700,color:'#69756d'}}><l.icon size={19}/>{l.label}</Link>)}
-      <button onClick={logout} aria-label="Cerrar sesión" data-testid="button-logout-mobile" style={{border:0,background:'transparent',display:'flex',flexDirection:'column',alignItems:'center',gap:3,padding:'8px 14px',color:'#69756d',fontSize:10}}><LogOut size={19}/>Salir</button>
+      {links.map(l=><Link key={l.to} href={l.to} data-testid={`mobile-nav-${l.to.slice(1)}`} className={path===l.to?'nav-active':''} style={{display:'flex',flex:'1 1 0',minWidth:0,flexDirection:'column',alignItems:'center',gap:3,padding:'8px 4px',borderRadius:12,fontSize:9,fontWeight:700,whiteSpace:'nowrap',color:'#69756d'}}><l.icon size={19}/>{l.label}</Link>)}
+      <button onClick={logout} aria-label="Cerrar sesión" data-testid="button-logout-mobile" style={{flex:'0 0 auto',border:0,background:'transparent',display:'flex',flexDirection:'column',alignItems:'center',gap:3,padding:'8px 8px',color:'#69756d',fontSize:9}}><LogOut size={19}/>Salir</button>
     </nav>
   </>;
+}
+
+function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)=>DatosUsuario)=>void;show:(s:string,k?:'success'|'error')=>void}){
+  const [debtEdit,setDebtEdit]=useState<Regla|null|false>(false);
+  const saveDebt=(debt:Regla)=>{
+    const previous=data.reglas.find(r=>r.id===debt.id);
+    const linkedMovements=previous?data.movimientos.filter(m=>m.reglaId===debt.id):[];
+    const replacesMovements=Boolean(previous&&linkedMovements.length&&(
+      previous.tipo!==debt.tipo||
+      previous.importe!==debt.importe||
+      previous.importeTotal!==debt.importeTotal||
+      previous.categoriaId!==debt.categoriaId||
+      previous.frecuencia!==debt.frecuencia||
+      previous.fechaInicio!==debt.fechaInicio||
+      previous.fechaFin!==debt.fechaFin||
+      previous.diaEjecucion!==debt.diaEjecucion||
+      previous.nota!==debt.nota
+    ));
+    if(replacesMovements&&previous){
+      const count=linkedMovements.length;
+      const amountChange=previous.importe!==debt.importe
+        ?` El importe por cuota pasará de ${formatEUR(previous.importe)} a ${formatEUR(debt.importe)}.`
+        :previous.importeTotal!==debt.importeTotal
+          ?` El importe total pasará de ${previous.importeTotal===undefined?'sin total definido':formatEUR(previous.importeTotal)} a ${debt.importeTotal===undefined?'sin total definido':formatEUR(debt.importeTotal)}.`
+          :'';
+      const message=`Esta deuda tiene ${count} movimiento${count===1?'':'s'} automático${count===1?'':'s'} registrado${count===1?'':'s'}. Si continúas, se eliminarán y se volverán a crear con las nuevas fechas e importes.${amountChange} Los demás movimientos se conservarán. ¿Quieres continuar?`;
+      if(!window.confirm(message))return;
+    }
+    update(d=>{
+      const reglas=d.reglas.some(r=>r.id===debt.id)?d.reglas.map(r=>r.id===debt.id?debt:r):[...d.reglas,debt];
+      const movements=replacesMovements?d.movimientos.filter(m=>m.reglaId!==debt.id):d.movimientos;
+      const updated={...d,reglas,movimientos:movements};
+      if(!replacesMovements)return updated;
+      const cutoff=debt.activa
+        ?hoyISO()
+        :linkedMovements.reduce((latest,m)=>m.fecha>latest?m.fecha:latest,linkedMovements[0].fecha);
+      const rulesForRebuild=reglas.map(r=>r.id===debt.id?{...r,activa:true}:r);
+      const regenerated=generarPendientes({...updated,reglas:rulesForRebuild},cutoff);
+      return {...regenerated,reglas};
+    });
+    setDebtEdit(false);
+    show(replacesMovements?'Deuda guardada. Sus movimientos se recalcularon con las nuevas fechas e importes.':'Pago periódico guardado. Se generarán sus movimientos pendientes.');
+  };
+  const toggleDebt=(id:string)=>update(d=>({...d,reglas:d.reglas.map(r=>r.id===id?{...r,activa:!r.activa}:r)}));
+  const deleteDebt=(id:string)=>update(d=>({...d,reglas:d.reglas.filter(r=>r.id!==id)}));
+  return <div className="page-enter" style={{maxWidth:850,margin:'0 auto'}}>
+    <section className="surface" style={{padding:'clamp(18px,4vw,26px)'}}>
+      <PanelHeading eyebrow="PAGOS Y MOVIMIENTOS PERIÓDICOS" title="Deudas" subtitle="Administra pagos periódicos y otros movimientos que quieres registrar automáticamente." action={<button className="button button-primary" onClick={()=>setDebtEdit(null)} data-testid="button-add-debt"><Plus size={16}/> Añadir deuda</button>}/>
+      {!data.reglas.length?<EmptyState title="Todavía no hay deudas" text="Añade un pago o ingreso periódico para que se anote cuando corresponda."/>:<div style={{display:'grid',gap:10,marginTop:18}}>{data.reglas.map(debt=>{const category=data.categorias.find(x=>x.id===debt.categoriaId);return <article key={debt.id} data-testid={`debt-row-${debt.id}`} style={{padding:15,border:'1px solid #e8e3d9',borderRadius:15,background:'#fffdf8'}}>
+        <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+          <div style={{width:39,height:39,borderRadius:13,display:'grid',placeItems:'center',background:debt.tipo==='ingreso'?'#e4eee5':'#f5e9e0',color:debt.tipo==='ingreso'?'#387058':'#ae644a'}}>{debt.tipo==='ingreso'?<ArrowDownLeft size={18}/>:<CreditCard size={18}/>}</div>
+          <div style={{flex:1,minWidth:160}}><strong>{category?.nombre||(debt.tipo==='ingreso'?'Ingreso':'Gasto')} · {formatEUR(debt.importe)} / {debt.frecuencia}</strong><div style={{fontSize:11,color:'#778078',marginTop:4}}>{debt.frecuencia} desde {formatoFecha(debt.fechaInicio)}{debt.fechaFin?` · hasta ${formatoFecha(debt.fechaFin)}`:' · sin fecha final'}</div></div>
+          <span style={{fontSize:10,fontWeight:700,color:debt.activa?'#3d7659':'#87877b',background:debt.activa?'#e8f0e8':'#efede7',padding:'6px 8px',borderRadius:8}}>{debt.activa?'ACTIVA':'PAUSADA'}</span>
+          <button className="button button-quiet" onClick={()=>toggleDebt(debt.id)} data-testid={`button-toggle-debt-${debt.id}`} style={{minHeight:36,padding:'0 9px',fontSize:11}}>{debt.activa?'Pausar':'Activar'}</button>
+          <button className="button button-quiet" onClick={()=>setDebtEdit(debt)} data-testid={`button-edit-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px'}}><Pencil size={14}/></button>
+          <button className="button button-quiet" aria-label="Eliminar deuda" onClick={()=>{if(confirm('¿Eliminar este pago periódico? Los movimientos ya generados se conservarán.'))deleteDebt(debt.id);}} data-testid={`button-delete-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px',color:'#a75549'}}><Trash2 size={14}/></button>
+        </div>
+        <DebtProgress debt={debt} data={data}/>
+      </article>})}</div>}
+      <div style={{fontSize:12,color:'#727b72',marginTop:17,padding:13,borderRadius:12,background:'#f5f2ea'}}>Al cambiar fechas o datos del pago, te pediremos confirmación antes de recalcular sus movimientos. Al eliminar una programación, los movimientos ya registrados se conservan.</div>
+    </section>
+    {debtEdit!==false&&<RuleEditor rule={debtEdit||undefined} categories={data.categorias} onClose={()=>setDebtEdit(false)} onSave={saveDebt}/>}
+  </div>;
+}
+
+function DebtProgress({debt,data}:{debt:Regla;data:DatosUsuario}){
+  const payments=new Map<string,Movimiento>();
+  data.movimientos.filter(m=>m.reglaId===debt.id).forEach(m=>payments.set(m.fecha,m));
+  const completed=[...payments.values()].sort((a,b)=>a.fecha.localeCompare(b.fecha));
+  const paidAmount=redondearCentimos(completed.reduce((sum,m)=>sum+m.importe,0));
+  const finiteTerm=Boolean(debt.fechaFin);
+  const totalInstallments=finiteTerm?fechasProgramadas(debt,debt.fechaFin!).length:0;
+  const paidInstallments=finiteTerm?Math.min(completed.length,totalInstallments):completed.length;
+  const totalAmount=finiteTerm?(debt.importeTotal??redondearCentimos(debt.importe*totalInstallments)):undefined;
+  const amountPaid=finiteTerm?Math.min(paidAmount,totalAmount!):paidAmount;
+  const remainingAmount=finiteTerm?redondearCentimos(Math.max(0,totalAmount!-amountPaid)):undefined;
+  const segments=finiteTerm?Math.max(1,totalInstallments):Math.min(Math.max(paidInstallments+1,4),12);
+  const filled=finiteTerm
+    ?Math.floor(paidInstallments/Math.max(1,totalInstallments)*segments)
+    :Math.min(paidInstallments,segments-1);
+  const progress=Math.min(100,filled/segments*100);
+
+  return <div data-testid={`debt-progress-${debt.id}`} style={{marginTop:15,padding:13,borderRadius:12,background:'#f6f3ec'}}>
+    <div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap',fontSize:11,color:'#626e65',marginBottom:8}}>
+      {finiteTerm?<><strong>Pagado {formatEUR(amountPaid)} de {formatEUR(totalAmount!)}</strong><span>Restan {formatEUR(remainingAmount!)} · {Math.max(0,totalInstallments-paidInstallments)} cuotas</span></>:<><strong>Pagado hasta ahora: {formatEUR(paidAmount)}</strong><span>{paidInstallments} cuotas · sin fecha final</span></>}
+    </div>
+    <div role="img" aria-label={finiteTerm?`${paidInstallments} de ${totalInstallments} cuotas pagadas`:`${paidInstallments} pagos registrados, sin fecha final`} style={{position:'relative',height:9,borderRadius:8,background:'#ddd9cd',overflow:'hidden'}}>
+      <span style={{position:'absolute',inset:'0 auto 0 0',width:`${progress}%`,background:'#56856b'}}/>
+      <span style={{position:'absolute',inset:0,pointerEvents:'none',backgroundImage:'linear-gradient(90deg, transparent calc(100% - 1px), rgba(255,255,255,.95) calc(100% - 1px))',backgroundSize:`${100/segments}% 100%`,backgroundRepeat:'repeat'}}/>
+    </div>
+    <div style={{fontSize:10,color:'#778078',marginTop:7}}>{finiteTerm?`${paidInstallments} de ${totalInstallments} cuotas · importe por cuota ${formatEUR(debt.importe)}`:'Saldo restante sin definir mientras no haya fecha final e importe total.'}</div>
+  </div>;
 }
 
 function Welcome({onLogin}:{onLogin:(alias:string,email:string,create:boolean)=>void}){
@@ -191,9 +273,9 @@ function Welcome({onLogin}:{onLogin:(alias:string,email:string,create:boolean)=>
 function QuickEntry({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)=>DatosUsuario)=>void;show:(s:string,k?:'success'|'error')=>void}){
   const [amount,setAmount]=useState(''),[category,setCategory]=useState(''),[date,setDate]=useState(hoyISO()),[note,setNote]=useState(''),[scope,setScope]=useState(''),[scopeOpen,setScopeOpen]=useState(false);
   const [calendar,setCalendar]=useState(false);
-  const expenses=data.categorias.filter(c=>c.tipo!=='ingreso');
-  const popular=useMemo(()=>{const counts=new Map<string,number>();data.movimientos.filter(m=>m.tipo==='gasto'&&m.categoriaId).forEach(m=>counts.set(m.categoriaId!,(counts.get(m.categoriaId!)||0)+1));return [...expenses].sort((a,b)=>(counts.get(b.id)||0)-(counts.get(a.id)||0)).slice(0,8);},[data.movimientos,data.categorias]);
-  useEffect(()=>{if(!category&&expenses[0])setCategory(expenses[0].id);},[data.categorias.length]);
+  const expenses=data.categorias.filter(c=>c.tipo==='gasto'||c.tipo==='ambos');
+  const popular=useMemo(()=>{const counts=new Map<string,number>();data.movimientos.filter(m=>m.tipo==='gasto'&&m.categoriaId).forEach(m=>counts.set(m.categoriaId!,(counts.get(m.categoriaId!)||0)+1));return [...expenses].sort((a,b)=>(counts.get(b.id)||0)-(counts.get(a.id)||0));},[data.movimientos,data.categorias]);
+  useEffect(()=>{if(!expenses.some(c=>c.id===category))setCategory(expenses[0]?.id||'');},[category,data.categorias]);
   const shift=(n:number)=>{const d=new Date(`${date}T12:00:00`);d.setDate(d.getDate()+n);setDate(dateKey(d));};
   const submit=(e:FormEvent)=>{e.preventDefault();if(!safeAmount(amount)){show('Escribe un importe mayor que cero, con hasta dos decimales.','error');return;}if(!category){show('Elige una categoría para este gasto.','error');return;}
     const stamp=new Date().toISOString();const m:Movimiento={id:nuevoId(),tipo:'gasto',importe:moneyInput(amount),fecha:date,categoriaId:category,nota:note.trim()||undefined,origen:'manual',ambitoId:scope||undefined,createdAt:stamp,updatedAt:stamp};
@@ -208,10 +290,7 @@ function QuickEntry({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsu
       <div className="eyebrow">¿CUÁNTO HAS GASTADO?</div>
       <div style={{display:'flex',alignItems:'center',borderBottom:'1px solid hsl(var(--border))',margin:'10px 0 20px'}}>
         <span style={{fontFamily:'var(--app-font-mono)',fontSize:35,color:'#8a968c',paddingRight:8}}>€</span>
-        <input autoFocus inputMode="decimal" type="text" pattern="[0-9]*[,.]?[0-9]*" value={amount} onChange={e=>setAmount(e.target.value)} aria-label="Importe en euros" placeholder="0,00" data-testid="input-amount" style={{fontFamily:'var(--app-font-mono)',fontSize:'clamp(43px,11vw,68px)',letterSpacing:'-.06em',fontWeight:700,color:'#284f40',border:0,outline:0,background:'transparent',width:'100%',minWidth:0,padding:'0 0 8px'}}/>
-      </div>
-      <div style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(68px,1fr))',gap:10,maxWidth:340,marginBottom:26}}>
-        {['7','8','9','4','5','6','1','2','3','⌫','0',','].map(k=><button type="button" key={k} onClick={()=>k==='⌫'?setAmount(a=>a.slice(0,-1)):k===','?setAmount(a=>a.includes(',')||a.includes('.')?a:a+','):setAmount(a=>a.length<10?a+k:a)} data-testid={`keypad-${k==='⌫'?'delete':k===','?'decimal':k}`} aria-label={k==='⌫'?'Borrar último dígito':`Añadir ${k}`} style={{height:43,border:'1px solid #e7e2d7',borderRadius:10,background:'#fcfaf5',fontFamily:'var(--app-font-mono)',fontSize:17,color:'#3d5f4f'}}>{k}</button>)}
+        <input inputMode="decimal" type="text" pattern="[0-9]*[,.]?[0-9]*" value={amount} onChange={e=>setAmount(e.target.value)} aria-label="Importe en euros" placeholder="0,00" data-testid="input-amount" style={{fontFamily:'var(--app-font-mono)',fontSize:'clamp(43px,11vw,68px)',letterSpacing:'-.06em',fontWeight:700,color:'#284f40',border:0,outline:0,background:'transparent',width:'100%',minWidth:0,padding:'0 0 8px'}}/>
       </div>
       <div className="eyebrow" style={{marginBottom:11}}>ELIGE UNA CATEGORÍA</div>
       <div style={{display:'flex',gap:9,flexWrap:'wrap',marginBottom:23}}>{popular.length?popular.map(c=><button type="button" className={`chip ${category===c.id?'chip-active':''}`} key={c.id} onClick={()=>setCategory(c.id)} data-testid={`category-choice-${c.id}`}><span style={{color:c.color,fontSize:17,fontWeight:700}}>{c.icono}</span>{c.nombre}</button>):<p style={{color:'#7d857c',fontSize:13}}>Añade una categoría en configuración para empezar.</p>}</div>
@@ -244,7 +323,7 @@ function QuickEntry({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsu
 type ModalProps={title:string;onClose:()=>void;children:ReactNode;subtitle?:string};
 function Modal({title,onClose,children,subtitle}:ModalProps){
   useEffect(()=>{const onKey=(e:KeyboardEvent)=>e.key==='Escape'&&onClose();window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[onClose]);
-  return <div className="modal-backdrop" onMouseDown={e=>e.target===e.currentTarget&&onClose()}><section className="modal" role="dialog" aria-modal="true" aria-label={title}><div style={{display:'flex',justifyContent:'space-between',gap:15,alignItems:'flex-start',marginBottom:20}}><div><h2 className="display" style={{fontSize:26,margin:0}}>{title}</h2>{subtitle&&<p style={{fontSize:13,color:'#727c73',margin:'6px 0 0'}}>{subtitle}</p>}</div><button onClick={onClose} aria-label="Cerrar diálogo" data-testid="button-close-modal" className="button button-quiet" style={{minHeight:38,padding:'0 10px'}}><X size={17}/></button></div>{children}</section></div>;
+  return createPortal(<div className="modal-backdrop" onMouseDown={e=>e.target===e.currentTarget&&onClose()}><section className="modal" role="dialog" aria-modal="true" aria-label={title}><div style={{display:'flex',justifyContent:'space-between',gap:15,alignItems:'flex-start',marginBottom:20}}><div><h2 className="display" style={{fontSize:26,margin:0}}>{title}</h2>{subtitle&&<p style={{fontSize:13,color:'#727c73',margin:'6px 0 0'}}>{subtitle}</p>}</div><button onClick={onClose} aria-label="Cerrar diálogo" data-testid="button-close-modal" className="button button-quiet" style={{minHeight:38,padding:'0 10px'}}><X size={17}/></button></div>{children}</section></div>,document.body);
 }
 type MovementFormProps={data:DatosUsuario;initial?:Movimiento;onSave:(m:Movimiento)=>void;onClose:()=>void};
 function MovementForm({data,initial,onSave,onClose}:MovementFormProps){
@@ -268,11 +347,26 @@ function Dashboard({data,update,show,remove,deleted,undo}:{data:DatosUsuario;upd
   const [start,setStart]=useState(firstMonth()),[end,setEnd]=useState(lastMonth()),[view,setView]=useState<'gasto'|'ingreso'|'todos'>('todos');
   const [typeFilter,setTypeFilter]=useState('todos'),[categoryFilter,setCategoryFilter]=useState('todas'),[scopeFilter,setScopeFilter]=useState('todos'),[search,setSearch]=useState('');
   const [modal,setModal]=useState<Movimiento|null|false>(false),[showFilters,setShowFilters]=useState(false);
+  const setMonth=(value:string)=>{
+    const [year,month]=value.split('-').map(Number);
+    if(!year||!month)return;
+    setStart(dateKey(new Date(year,month-1,1)));
+    setEnd(dateKey(new Date(year,month,0)));
+  };
+  const setWeek=(value:string)=>{
+    if(!value)return;
+    const monday=new Date(`${value}T12:00:00`);
+    monday.setDate(monday.getDate()-(monday.getDay()+6)%7);
+    const sunday=new Date(monday);
+    sunday.setDate(sunday.getDate()+6);
+    setStart(dateKey(monday));
+    setEnd(dateKey(sunday));
+  };
   const applyPeriod=(p:'semana'|'mes'|'año'|'rango')=>{
     setPeriod(p);const now=new Date();
     if(p==='mes'){setStart(firstMonth());setEnd(lastMonth());}
     if(p==='año'){setStart(`${now.getFullYear()}-01-01`);setEnd(`${now.getFullYear()}-12-31`);}
-    if(p==='semana'){const d=new Date(now);const day=(d.getDay()+6)%7;d.setDate(d.getDate()-day);setStart(dateKey(d));const last=new Date(d);last.setDate(last.getDate()+6);setEnd(dateKey(last));}
+    if(p==='semana')setWeek(dateKey(now));
   };
   const shiftPeriod=(step:-1|1)=>{
     const from=new Date(`${start}T12:00:00`),to=new Date(`${end}T12:00:00`);
@@ -306,9 +400,28 @@ function Dashboard({data,update,show,remove,deleted,undo}:{data:DatosUsuario;upd
   const categories=data.categorias;
   const pendingMatches=deleted&&deleted.fecha>=start&&deleted.fecha<=end&&(typeFilter==='todos'||deleted.tipo===typeFilter)&&(categoryFilter==='todas'||deleted.categoriaId===categoryFilter)&&(scopeFilter==='todos'||(scopeFilter==='sin-ambito'?!deleted.ambitoId:deleted.ambitoId===scopeFilter))&&(!search||(deleted.nota||'').toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')))&&(view==='todos'||deleted.tipo===view);
   const list=[...filtered,...(pendingMatches&&deleted?[deleted]:[])].sort((a,b)=>b.fecha.localeCompare(a.fecha)||b.createdAt.localeCompare(a.createdAt));
+  const weekStart=new Date(`${start}T12:00:00`),weekEnd=new Date(`${end}T12:00:00`);
+  const weekLabel=weekStart.getMonth()===weekEnd.getMonth()&&weekStart.getFullYear()===weekEnd.getFullYear()
+    ?`Semana del ${weekStart.getDate()} al ${weekEnd.getDate()} de ${MONTHS[weekEnd.getMonth()]} de ${weekEnd.getFullYear()}`
+    :`Semana del ${formatoFecha(start)} al ${formatoFecha(end)}`;
   return <div className="page-enter">
     <div style={{display:'flex',alignItems:'flex-end',justifyContent:'space-between',gap:14,flexWrap:'wrap',marginBottom:22}}>
-      <div><div className="eyebrow">EL PANORAMA DE CASA</div><h1 className="display" style={{fontSize:'clamp(31px,5vw,42px)',margin:'4px 0 0'}}>Movimientos</h1><div style={{display:'flex',alignItems:'center',gap:6,marginTop:5}}><button className="button button-quiet" onClick={()=>shiftPeriod(-1)} aria-label="Periodo anterior" title="Periodo anterior" data-testid="button-period-prev" style={{minHeight:34,padding:'0 8px'}}><ChevronLeft size={17}/></button><span data-testid="text-period" aria-live="polite" style={{fontSize:13,color:'#737c73',minWidth:120,textAlign:'center'}}>{periodLabel.charAt(0).toUpperCase()+periodLabel.slice(1)}</span><button className="button button-quiet" onClick={()=>shiftPeriod(1)} aria-label="Periodo siguiente" title="Periodo siguiente" data-testid="button-period-next" style={{minHeight:34,padding:'0 8px'}}><ChevronRight size={17}/></button></div></div>
+      <div>
+        <div className="eyebrow">EL PANORAMA DE CASA</div>
+        <h1 className="display" style={{fontSize:'clamp(31px,5vw,42px)',margin:'4px 0 0'}}>Movimientos</h1>
+        <div style={{display:'flex',alignItems:'center',gap:6,marginTop:5}} data-testid="period-control">
+          <button type="button" className="button button-quiet" onClick={()=>shiftPeriod(-1)} aria-label="Periodo anterior" title="Periodo anterior" data-testid="button-period-prev" style={{minHeight:34,padding:'0 8px'}}><ChevronLeft size={17}/></button>
+          {period==='mes'||period==='semana'
+            ?<label style={{position:'relative',display:'inline-flex',alignItems:'center',justifyContent:'center',gap:6,padding:'6px 8px',borderRadius:9,color:'#737c73',fontSize:13,fontWeight:600,cursor:'pointer',minWidth:120}}>
+              <CalendarDays size={14}/><span data-testid="text-period" aria-live="polite">{period==='mes'?`${MONTHS[new Date(`${start}T12:00:00`).getMonth()]} ${start.slice(0,4)}`:weekLabel}</span>
+              {period==='mes'
+                ?<input type="month" aria-label="Seleccionar mes" value={start.slice(0,7)} onChange={e=>setMonth(e.target.value)} style={{position:'absolute',inset:0,width:'100%',height:'100%',opacity:0,cursor:'pointer'}} data-testid="input-period-month"/>
+                :<input type="date" aria-label="Seleccionar una fecha de la semana" value={start} onChange={e=>setWeek(e.target.value)} style={{position:'absolute',inset:0,width:'100%',height:'100%',opacity:0,cursor:'pointer'}} data-testid="input-period-week"/>}
+            </label>
+            :<span data-testid="text-period" aria-live="polite" style={{fontSize:13,color:'#737c73',minWidth:120,textAlign:'center'}}>{periodLabel.charAt(0).toUpperCase()+periodLabel.slice(1)}</span>}
+          <button type="button" className="button button-quiet" onClick={()=>shiftPeriod(1)} aria-label="Periodo siguiente" title="Periodo siguiente" data-testid="button-period-next" style={{minHeight:34,padding:'0 8px'}}><ChevronRight size={17}/></button>
+        </div>
+      </div>
       <button className="button button-primary" onClick={()=>setModal(null)} data-testid="button-add-movement"><Plus size={17}/> Añadir movimiento</button>
     </div>
     <section className="surface" style={{padding:'clamp(16px,3vw,25px)',marginBottom:16}}>
@@ -389,14 +502,13 @@ function EmptyState({title,text,action}:{title:string;text:string;action?:ReactN
   return <div style={{padding:'25px 14px',textAlign:'center',borderRadius:16,background:'#f6f3ec',marginTop:13}}><div style={{width:38,height:38,borderRadius:13,margin:'0 auto 10px',display:'grid',placeItems:'center',background:'#e5eee7',color:'#3c7156'}}><CircleHelp size={19}/></div><strong style={{fontSize:14}}>{title}</strong><p style={{fontSize:12,lineHeight:1.5,color:'#788178',maxWidth:260,margin:'5px auto 0'}}>{text}</p>{action&&<div style={{marginTop:13}}>{action}</div>}</div>;
 }
 
-type SettingsTab='categorias'|'ambitos'|'recurrentes'|'copias'|'exportar'|'historial'|'peligro';
+type SettingsTab='categorias'|'ambitos'|'copias'|'exportar'|'historial'|'peligro';
 function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)=>DatosUsuario)=>void;replace:(d:DatosUsuario)=>void;user:User|null;show:(s:string,k?:'success'|'error')=>void;onDeleted:()=>void}){
   const [tab,setTab]=useState<SettingsTab>('categorias');
   const [categoryEdit,setCategoryEdit]=useState<Categoria|null|false>(false);
   const [categoryDelete,setCategoryDelete]=useState<Categoria|null>(null);
   const [reassign,setReassign]=useState('');
   const [scopeEdit,setScopeEdit]=useState<Ambito|null|false>(false);
-  const [ruleEdit,setRuleEdit]=useState<Regla|null|false>(false);
   const [backupEncrypted,setBackupEncrypted]=useState(true);
   const [importFile,setImportFile]=useState<File|null>(null),[importMode,setImportMode]=useState<'replace'|'add'>('replace'),[importAlias,setImportAlias]=useState(''),[importEncrypted,setImportEncrypted]=useState(true);
   const [importBusy,setImportBusy]=useState(false);
@@ -409,7 +521,7 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
   const exportSelection=data.movimientos.filter(m=>exportAll||(m.fecha>=exportStart&&m.fecha<=exportEnd));
   const categoryTabs: {id:SettingsTab;name:string;icon:ReactNode}[]=[
     {id:'categorias',name:'Categorías',icon:<Wallet size={16}/>},{id:'ambitos',name:'Ámbitos',icon:<FolderOpen size={16}/>},
-    {id:'recurrentes',name:'Reglas',icon:<RotateCcw size={16}/>},{id:'copias',name:'Copia local',icon:<FileArchive size={16}/>},
+    {id:'copias',name:'Copia local',icon:<FileArchive size={16}/>},
     {id:'exportar',name:'Exportar',icon:<Download size={16}/>},{id:'historial',name:'Historial',icon:<RotateCcw size={16}/>},
     {id:'peligro',name:'Zona de peligro',icon:<Trash2 size={16}/>}
   ];
@@ -423,7 +535,6 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
   };
   const addScope=(scope:Ambito)=>{update(d=>({...d,ambitos:scope.id&&d.ambitos.some(a=>a.id===scope.id)?d.ambitos.map(a=>a.id===scope.id?scope:a):[...d.ambitos,scope]}));setScopeEdit(false);show('Ámbito guardado.');};
   const deleteScope=(scope:Ambito)=>{if(!confirm(`Eliminar el ámbito «${scope.nombre}»? Sus movimientos se conservarán sin ámbito.`))return;update(d=>({...d,ambitos:d.ambitos.filter(a=>a.id!==scope.id),movimientos:d.movimientos.map(m=>m.ambitoId===scope.id?{...m,ambitoId:undefined}:m)}));show('Ámbito eliminado; los movimientos se conservan.');};
-  const saveRule=(rule:Regla)=>{update(d=>({...d,reglas:rule.id&&d.reglas.some(r=>r.id===rule.id)?d.reglas.map(r=>r.id===rule.id?rule:r):[...d.reglas,rule]}));setRuleEdit(false);show('Regla guardada. Se generarán sus ejecuciones vencidas.');};
   const makeSnapshot=(d:DatosUsuario)=>{
     const snap={...d,versiones:[]};const payload=JSON.stringify(snap);const version:VersionLocal={id:nuevoId().slice(0,8).toUpperCase(),fecha:new Date().toISOString(),size:new Blob([payload]).size,payload};
     return {...d,versiones:[version,...d.versiones]};
@@ -518,13 +629,8 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
       <PanelHeading eyebrow="ACTIVIDADES Y OBJETIVOS" title="Ámbitos" subtitle="Agrupa un viaje, una reforma o una actividad sin cambiar tus categorías." action={<button className="button button-primary" onClick={()=>setScopeEdit(null)} data-testid="button-add-scope"><Plus size={16}/> Crear ámbito</button>}/>
       {!data.ambitos.length?<EmptyState title="Todavía no hay ámbitos" text="Un ámbito te ayuda a mirar por separado los gastos de una actividad concreta."/>:<div style={{display:'grid',gap:9,marginTop:19}}>{data.ambitos.map(a=><div key={a.id} data-testid={`scope-row-${a.id}`} style={{display:'flex',alignItems:'center',gap:10,padding:14,border:'1px solid #e8e3d9',borderRadius:14,background:'#fffdf8'}}><FolderOpen size={18} color="#678472"/><div style={{flex:1}}><strong style={{fontSize:14}}>{a.nombre}</strong><div style={{fontSize:11,color:'#7d857c',marginTop:3}}>{data.movimientos.filter(m=>m.ambitoId===a.id).length} movimientos · {a.archivado?'Archivado':'Activo'}</div></div><button className="button button-quiet" onClick={()=>update(d=>({...d,ambitos:d.ambitos.map(x=>x.id===a.id?{...x,archivado:!x.archivado}:x)}))} data-testid={`button-archive-scope-${a.id}`} style={{minHeight:36,padding:'0 10px',fontSize:11}}>{a.archivado?'Reactivar':'Archivar'}</button><button className="button button-quiet" aria-label="Editar ámbito" onClick={()=>setScopeEdit(a)} data-testid={`button-edit-scope-${a.id}`} style={{minHeight:36,padding:'0 8px'}}><Pencil size={14}/></button><button className="button button-quiet" aria-label="Eliminar ámbito" onClick={()=>deleteScope(a)} data-testid={`button-delete-scope-${a.id}`} style={{minHeight:36,padding:'0 8px',color:'#a75549'}}><Trash2 size={14}/></button></div>)}</div>}
     </section>;
-    if(tab==='recurrentes')return <section className="surface" style={{padding:22}}>
-      <PanelHeading eyebrow="AUTOMATIZA LO REPETIDO" title="Reglas recurrentes" subtitle="Al abrir tu espacio, se generan una sola vez las ejecuciones vencidas." action={<button className="button button-primary" onClick={()=>setRuleEdit(null)} data-testid="button-add-rule"><Plus size={16}/> Nueva regla</button>}/>
-      {!data.reglas.length?<EmptyState title="Sin reglas por ahora" text="Añade un pago o ingreso periódico y se anotará cuando corresponda."/>:<div style={{display:'grid',gap:10,marginTop:18}}>{data.reglas.map(r=>{const c=data.categorias.find(x=>x.id===r.categoriaId);return <div key={r.id} data-testid={`rule-row-${r.id}`} style={{padding:15,border:'1px solid #e8e3d9',borderRadius:15,background:'#fffdf8',display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}><div style={{width:39,height:39,borderRadius:13,display:'grid',placeItems:'center',background:r.tipo==='ingreso'?'#e4eee5':'#f5e9e0',color:r.tipo==='ingreso'?'#387058':'#ae644a'}}>{r.tipo==='ingreso'?<ArrowDownLeft size={18}/>:<ArrowUpRight size={18}/>}</div><div style={{flex:1,minWidth:160}}><strong>{c?.nombre||(r.tipo==='ingreso'?'Ingreso':'Gasto')} · {formatEUR(r.importe)}</strong><div style={{fontSize:11,color:'#778078',marginTop:4}}>{r.frecuencia} desde {formatoFecha(r.fechaInicio)}{r.fechaFin?` · hasta ${formatoFecha(r.fechaFin)}`:''}</div></div><span style={{fontSize:10,fontWeight:700,color:r.activa?'#3d7659':'#87877b',background:r.activa?'#e8f0e8':'#efede7',padding:'6px 8px',borderRadius:8}}>{r.activa?'ACTIVA':'PAUSADA'}</span><button className="button button-quiet" onClick={()=>update(d=>({...d,reglas:d.reglas.map(x=>x.id===r.id?{...x,activa:!x.activa}:x)}))} data-testid={`button-toggle-rule-${r.id}`} style={{minHeight:36,padding:'0 9px',fontSize:11}}>{r.activa?'Pausar':'Activar'}</button><button className="button button-quiet" onClick={()=>setRuleEdit(r)} data-testid={`button-edit-rule-${r.id}`} style={{minHeight:36,padding:'0 8px'}}><Pencil size={14}/></button><button className="button button-quiet" onClick={()=>{if(confirm('¿Eliminar esta regla? Los movimientos ya generados se conservarán.'))update(d=>({...d,reglas:d.reglas.filter(x=>x.id!==r.id)}));}} data-testid={`button-delete-rule-${r.id}`} style={{minHeight:36,padding:'0 8px',color:'#a75549'}}><Trash2 size={14}/></button></div>})}</div>}
-      <div style={{fontSize:12,color:'#727b72',marginTop:17,padding:13,borderRadius:12,background:'#f5f2ea'}}>Editar o eliminar una regla no altera movimientos que ya se hayan generado.</div>
-    </section>;
     if(tab==='copias')return <section className="surface" style={{padding:22}}>
-      <PanelHeading eyebrow="COPIAS QUE TE ACOMPAÑAN" title="Copia local" subtitle="Exporta o recupera todos tus movimientos, categorías, ámbitos y reglas."/>
+      <PanelHeading eyebrow="COPIAS QUE TE ACOMPAÑAN" title="Copia local" subtitle="Exporta o recupera todos tus movimientos, categorías, ámbitos y pagos programados."/>
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(270px,1fr))',gap:14,marginTop:18}}>
         <div style={{padding:18,borderRadius:17,background:'#f6f3eb',border:'1px solid #e7e1d5'}}><div style={{display:'flex',gap:10,alignItems:'center'}}><FileArchive size={19} color="#46725b"/><strong>Crear copia ZIP</strong></div><p style={{fontSize:12,lineHeight:1.55,color:'#747c73'}}>Incluye datos y configuración. Puedes protegerla con cifrado o guardarla en claro.</p><div style={{display:'flex',gap:7,flexWrap:'wrap'}}><button className={`chip ${backupEncrypted?'chip-active':''}`} onClick={()=>setBackupEncrypted(true)} data-testid="button-backup-encrypted">Cifrada</button><button className={`chip ${!backupEncrypted?'chip-active':''}`} onClick={()=>setBackupEncrypted(false)} data-testid="button-backup-plain">Sin cifrar</button></div>{backupEncrypted&&<p style={{fontSize:11,color:'#66756a',lineHeight:1.5,margin:'11px 0'}}>El cifrado usa tu alias como material de clave. Necesitarás ese mismo alias para restaurar. Un alias no es secreto.</p>}<button className="button button-primary" style={{width:'100%',marginTop:12}} onClick={createBackup} data-testid="button-download-backup"><Download size={16}/> Descargar ZIP</button><div style={{fontSize:10,color:'#81877e',marginTop:7}}>Tamaño estimado: {(new Blob([JSON.stringify(data)]).size/1024).toFixed(1)} KB más estructura ZIP.</div></div>
         <div style={{padding:18,borderRadius:17,background:'#f6f3eb',border:'1px solid #e7e1d5'}}>
@@ -567,12 +673,12 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
         </div>}
       </section></div>;
     if(tab==='historial')return <section className="surface" style={{padding:22}}>
-      <PanelHeading eyebrow="PUNTOS DE RESTAURACIÓN LOCALES" title="Historial de copias" subtitle="Cada versión conserva movimientos, categorías, ámbitos y reglas." action={<button className="button button-primary" onClick={createSnapshot} data-testid="button-create-snapshot"><Plus size={16}/> Guardar versión</button>}/>
+      <PanelHeading eyebrow="PUNTOS DE RESTAURACIÓN LOCALES" title="Historial de copias" subtitle="Cada versión conserva movimientos, categorías, ámbitos y pagos programados." action={<button className="button button-primary" onClick={createSnapshot} data-testid="button-create-snapshot"><Plus size={16}/> Guardar versión</button>}/>
       {!data.versiones.length?<EmptyState title="Aún no hay versiones guardadas" text="Crea una versión antes de hacer cambios importantes. Se conserva solo en este dispositivo."/>:<div style={{display:'grid',gap:10,marginTop:18}}>{data.versiones.map(v=><div key={v.id} data-testid={`snapshot-row-${v.id}`} style={{display:'flex',alignItems:'center',gap:13,padding:14,border:'1px solid #e8e3d9',borderRadius:14,background:'#fffdf8',flexWrap:'wrap'}}><div style={{width:39,height:39,borderRadius:13,display:'grid',placeItems:'center',background:'#e8eee7',color:'#477357'}}><FileArchive size={17}/></div><div style={{flex:1,minWidth:150}}><strong style={{fontSize:13}}>{new Intl.DateTimeFormat('es-ES',{dateStyle:'medium',timeStyle:'short'}).format(new Date(v.fecha))}</strong><div className="mono" style={{fontSize:10,color:'#81877e',marginTop:4}}>ID {v.id} · {(v.size/1024).toFixed(1)} KB</div></div><button className="button button-quiet" onClick={()=>downloadSnapshot(v)} data-testid={`button-download-snapshot-${v.id}`} style={{minHeight:37,padding:'0 10px',fontSize:11}}><Download size={14}/> Descargar</button><button className="button button-quiet" onClick={()=>setRestoreVersion(v)} data-testid={`button-restore-snapshot-${v.id}`} style={{minHeight:37,padding:'0 10px',fontSize:11}}><RotateCcw size={14}/> Restaurar</button></div>)}</div>}
     </section>;
     return <section className="surface" style={{padding:22,borderColor:'#e6c4b9'}}>
       <PanelHeading eyebrow="UNA DECISIÓN IRREVERSIBLE" title="Zona de peligro" subtitle="Elimina únicamente el espacio local de este usuario."/>
-      <div style={{marginTop:18,padding:18,borderRadius:16,background:'#f8ebe6',border:'1px solid #e9d3ca'}}><div style={{display:'flex',alignItems:'center',gap:9,color:'#9b4438'}}><Trash2 size={18}/><strong>Eliminar todos mis datos</strong></div><p style={{fontSize:13,lineHeight:1.6,color:'#765f58'}}>Se borrarán de este dispositivo tus movimientos, categorías, ámbitos, reglas y versiones. No afecta a otros usuarios. La acción no se puede deshacer.</p><button className="button button-danger" onClick={()=>{setDangerOpen(true);setConfirmText('');setChecked(false);}} data-testid="button-open-danger">Revisar y continuar</button></div>
+      <div style={{marginTop:18,padding:18,borderRadius:16,background:'#f8ebe6',border:'1px solid #e9d3ca'}}><div style={{display:'flex',alignItems:'center',gap:9,color:'#9b4438'}}><Trash2 size={18}/><strong>Eliminar todos mis datos</strong></div><p style={{fontSize:13,lineHeight:1.6,color:'#765f58'}}>Se borrarán de este dispositivo tus movimientos, categorías, ámbitos, pagos programados y versiones. No afecta a otros usuarios. La acción no se puede deshacer.</p><button className="button button-danger" onClick={()=>{setDangerOpen(true);setConfirmText('');setChecked(false);}} data-testid="button-open-danger">Revisar y continuar</button></div>
       {dangerOpen&&<Modal title="Eliminar mi espacio local" subtitle="Esta acción es permanente y no se puede deshacer." onClose={()=>setDangerOpen(false)}>
         <div style={{padding:14,borderRadius:13,background:'#f7e9e3',fontSize:12,lineHeight:1.55,color:'#7d463b'}}>Antes de continuar, puedes descargar una copia ZIP desde la pestaña «Copia local». La eliminación solo afecta a <b>{user?.alias}</b>.</div>
         <button className="button button-secondary" style={{width:'100%',marginTop:12}} onClick={()=>{setReturnToDanger(true);setDangerOpen(false);setTab('copias');}} data-testid="button-danger-export"><Download size={15}/> Exportar copia y volver aquí</button>
@@ -590,11 +696,10 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
     </div>
     {categoryEdit!==false&&<CategoryEditor category={categoryEdit||undefined} onClose={()=>setCategoryEdit(false)} onSave={saveCategory}/>}
       {categoryDelete&&<Modal title={`Eliminar «${categoryDelete.nombre}»`} onClose={()=>setCategoryDelete(null)} subtitle="Antes de eliminar, decide qué hacer con los datos asociados.">
-      {(data.movimientos.some(m=>m.categoriaId===categoryDelete.id)||data.reglas.some(r=>r.categoriaId===categoryDelete.id))?<><p style={{fontSize:13,color:'#6e796f'}}>Hay {data.movimientos.filter(m=>m.categoriaId===categoryDelete.id).length} movimientos y {data.reglas.filter(r=>r.categoriaId===categoryDelete.id).length} reglas recurrentes asociadas. Elige otra categoría antes de confirmar.</p><label className="field-label" htmlFor="reassign-category">Reasignar movimientos y reglas a</label><select className="field" id="reassign-category" value={reassign} onChange={e=>setReassign(e.target.value)} data-testid="select-reassign-category"><option value="">Elige una categoría</option>{data.categorias.filter(c=>c.id!==categoryDelete.id&&(c.tipo==='ambos'||c.tipo===categoryDelete.tipo)).map(c=><option key={c.id} value={c.id}>{c.nombre}</option>)}</select></>:<p style={{fontSize:13,color:'#6e796f'}}>Esta categoría no tiene movimientos ni reglas asociados.</p>}
+      {(data.movimientos.some(m=>m.categoriaId===categoryDelete.id)||data.reglas.some(r=>r.categoriaId===categoryDelete.id))?<><p style={{fontSize:13,color:'#6e796f'}}>Hay {data.movimientos.filter(m=>m.categoriaId===categoryDelete.id).length} movimientos y {data.reglas.filter(r=>r.categoriaId===categoryDelete.id).length} pagos programados asociados. Elige otra categoría antes de confirmar.</p><label className="field-label" htmlFor="reassign-category">Reasignar movimientos y pagos a</label><select className="field" id="reassign-category" value={reassign} onChange={e=>setReassign(e.target.value)} data-testid="select-reassign-category"><option value="">Elige una categoría</option>{data.categorias.filter(c=>c.id!==categoryDelete.id&&(c.tipo==='ambos'||c.tipo===categoryDelete.tipo)).map(c=><option key={c.id} value={c.id}>{c.nombre}</option>)}</select></>:<p style={{fontSize:13,color:'#6e796f'}}>Esta categoría no tiene movimientos ni pagos programados asociados.</p>}
       <div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:19}}><button className="button button-quiet" onClick={()=>setCategoryDelete(null)} data-testid="button-cancel-category-delete">Cancelar</button><button className="button button-danger" onClick={removeCategory} disabled={(data.movimientos.some(m=>m.categoriaId===categoryDelete.id)||data.reglas.some(r=>r.categoriaId===categoryDelete.id))&&!reassign} data-testid="button-confirm-category-delete">Eliminar categoría</button></div>
     </Modal>}
     {scopeEdit!==false&&<ScopeEditor scope={scopeEdit||undefined} onClose={()=>setScopeEdit(false)} onSave={addScope}/>}
-    {ruleEdit!==false&&<RuleEditor rule={ruleEdit||undefined} categories={data.categorias} onClose={()=>setRuleEdit(false)} onSave={saveRule}/>}
     {restoreVersion&&<Modal title="Restaurar esta versión" subtitle="El estado actual se guardará antes de sustituirse." onClose={()=>setRestoreVersion(null)}><div style={{padding:14,borderRadius:13,background:'#f4f1e9',fontSize:12,lineHeight:1.55}}>Se restaurará la versión <b>{restoreVersion.id}</b> del {new Intl.DateTimeFormat('es-ES',{dateStyle:'medium',timeStyle:'short'}).format(new Date(restoreVersion.fecha))}. Crearemos automáticamente una versión con tu estado actual para que puedas volver atrás.</div><div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:18}}><button className="button button-quiet" onClick={()=>setRestoreVersion(null)} data-testid="button-cancel-restore">Cancelar</button><button className="button button-primary" onClick={()=>restore(restoreVersion)} data-testid="button-confirm-restore">Sí, restaurar versión</button></div></Modal>}
     <style>{'@media(max-width:740px){.page-enter > div:nth-of-type(2){grid-template-columns:1fr!important}.page-enter nav[aria-label="Secciones de configuración"]{display:flex!important;overflow:auto;position:static!important;padding-bottom:4px}.page-enter nav[aria-label="Secciones de configuración"] button{flex:0 0 auto}.page-enter .surface{padding:17px!important}}'}</style>
   </div>;
@@ -613,9 +718,63 @@ function ScopeEditor({scope,onClose,onSave}:{scope?:Ambito;onClose:()=>void;onSa
   return <Modal title={scope?'Renombrar ámbito':'Crear ámbito'} onClose={onClose}><form onSubmit={e=>{e.preventDefault();if(name.trim())onSave({id:scope?.id||nuevoId(),nombre:name.trim(),archivado:scope?.archivado||false});}}><label className="field-label" htmlFor="scope-name">Nombre del ámbito</label><input id="scope-name" className="field" autoFocus value={name} onChange={e=>setName(e.target.value)} placeholder="Por ejemplo, Viaje de verano" required data-testid="input-scope-name"/><div style={{display:'flex',justifyContent:'flex-end',gap:9,marginTop:19}}><button type="button" className="button button-quiet" onClick={onClose} data-testid="button-cancel-scope">Cancelar</button><button className="button button-primary" type="submit" data-testid="button-save-scope">Guardar</button></div></form></Modal>;
 }
 function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Categoria[];onClose:()=>void;onSave:(r:Regla)=>void}){
-  const [type,setType]=useState<Tipo>(rule?.tipo||'gasto'),[amount,setAmount]=useState(rule?String(rule.importe).replace('.',','):''),[category,setCategory]=useState(rule?.categoriaId||''),[frequency,setFrequency]=useState<Regla['frecuencia']>(rule?.frecuencia||'mensual'),[start,setStart]=useState(rule?.fechaInicio||hoyISO()),[end,setEnd]=useState(rule?.fechaFin||''),[day,setDay]=useState(String(rule?.diaEjecucion??(rule?.frecuencia==='semanal'?(new Date().getDay()+6)%7+1:new Date().getDate()))),[note,setNote]=useState(rule?.nota||''),[active,setActive]=useState(rule?.activa??true);
-  const submit=(e:FormEvent)=>{e.preventDefault();if(!safeAmount(amount)){alert('El importe debe ser mayor que cero y tener hasta dos decimales.');return;}if(type==='gasto'&&!category){alert('Un gasto recurrente necesita categoría.');return;}if(end&&end<start){alert('La fecha final no puede ser anterior a la inicial.');return;}onSave({id:rule?.id||nuevoId(),tipo:type,importe:moneyInput(amount),categoriaId:category||undefined,frecuencia:frequency,fechaInicio:start,fechaFin:end||undefined,diaEjecucion:Number(day),nota:note.trim()||undefined,activa:active});};
-  return <Modal title={rule?'Editar regla':'Nueva regla recurrente'} subtitle="Los movimientos ya generados no cambiarán." onClose={onClose}><form onSubmit={submit}><div style={{display:'flex',gap:8,marginBottom:14}}>{(['gasto','ingreso'] as Tipo[]).map(t=><button type="button" key={t} className={`chip ${type===t?'chip-active':''}`} onClick={()=>setType(t)} data-testid={`rule-type-${t}`}>{t==='gasto'?'Gasto':'Ingreso'}</button>)}</div><label className="field-label" htmlFor="rule-amount">Importe en EUR</label><input id="rule-amount" className="field" inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0,00" data-testid="input-rule-amount"/><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:11,marginTop:12}}><label><span className="field-label">Frecuencia</span><select className="field" value={frequency} onChange={e=>{const value=e.target.value as Regla['frecuencia'];setFrequency(value);if(value==='semanal')setDay(String((new Date().getDay()+6)%7+1));}} data-testid="select-rule-frequency"><option value="diaria">Diaria</option><option value="semanal">Semanal</option><option value="mensual">Mensual</option><option value="anual">Anual</option></select></label><label><span className="field-label">Día de ejecución {frequency==='semanal'?'· lunes 1 — domingo 7':''}</span><input className="field" type="number" min="1" max={frequency==='semanal'?7:31} value={day} onChange={e=>setDay(e.target.value)} data-testid="input-rule-day"/></label></div><div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:11,marginTop:12}}><label><span className="field-label">Fecha inicial</span><input className="field" type="date" value={start} onChange={e=>setStart(e.target.value)} data-testid="input-rule-start"/></label><label><span className="field-label">Fecha final · opcional</span><input className="field" type="date" value={end} onChange={e=>setEnd(e.target.value)} data-testid="input-rule-end"/></label></div><label className="field-label" style={{marginTop:12}} htmlFor="rule-category">Categoría {type==='gasto'?'· obligatoria':'· opcional'}</label><select id="rule-category" className="field" value={category} onChange={e=>setCategory(e.target.value)} data-testid="select-rule-category"><option value="">Sin categoría</option>{categories.filter(c=>c.tipo==='ambos'||c.tipo===type).map(c=><option key={c.id} value={c.id}>{c.nombre}</option>)}</select><label className="field-label" htmlFor="rule-note" style={{marginTop:12}}>Nota opcional</label><input id="rule-note" className="field" value={note} onChange={e=>setNote(e.target.value)} data-testid="input-rule-note"/><label style={{display:'flex',alignItems:'center',gap:9,fontSize:12,marginTop:12}}><input type="checkbox" checked={active} onChange={e=>setActive(e.target.checked)} data-testid="checkbox-rule-active"/> Regla activa</label><div style={{display:'flex',justifyContent:'flex-end',gap:9,marginTop:18}}><button type="button" className="button button-quiet" onClick={onClose} data-testid="button-cancel-rule">Cancelar</button><button type="submit" className="button button-primary" data-testid="button-save-rule">Guardar regla</button></div></form></Modal>;
+  const [type,setType]=useState<Tipo>(rule?.tipo||'gasto');
+  const [amount,setAmount]=useState(rule?String(rule.importe).replace('.',','):'');
+  const [totalAmount,setTotalAmount]=useState(()=>{
+    if(!rule?.fechaFin)return '';
+    if(rule.importeTotal!==undefined)return String(rule.importeTotal).replace('.',',');
+    const count=fechasProgramadas(rule,rule.fechaFin).length;
+    return count?String(redondearCentimos(rule.importe*count)).replace('.',','):'';
+  });
+  const [category,setCategory]=useState(rule?.categoriaId||'');
+  const [frequency,setFrequency]=useState<Regla['frecuencia']>(rule?.frecuencia||'mensual');
+  const [start,setStart]=useState(rule?.fechaInicio||hoyISO());
+  const [end,setEnd]=useState(rule?.fechaFin||'');
+  const [day,setDay]=useState(String(rule?.diaEjecucion??(rule?.frecuencia==='semanal'?(new Date().getDay()+6)%7+1:new Date().getDate())));
+  const [note,setNote]=useState(rule?.nota||'');
+  const [active,setActive]=useState(rule?.activa??true);
+  const installmentCount=end&&start<=end
+    ?fechasProgramadas({frecuencia:frequency,fechaInicio:start,fechaFin:end,diaEjecucion:Number(day)},end).length
+    :0;
+  const totalValue=safeAmount(totalAmount)?moneyInput(totalAmount):0;
+  const calculatedInstallment=installmentCount&&totalValue
+    ?redondearCentimos(totalValue/installmentCount)
+    :0;
+  const submit=(e:FormEvent)=>{
+    e.preventDefault();
+    if(end&&end<start){alert('La fecha final no puede ser anterior a la inicial.');return;}
+    if(end&&!installmentCount){alert('No hay cuotas programadas entre esas fechas. Revisa la frecuencia y el día de ejecución.');return;}
+    if(end&&!safeAmount(totalAmount)){alert('Escribe un importe total mayor que cero y con hasta dos decimales.');return;}
+    if(end&&totalValue<installmentCount/100){alert('El importe total no alcanza para cubrir al menos un céntimo por cuota.');return;}
+    if(!end&&!safeAmount(amount)){alert('El importe debe ser mayor que cero y tener hasta dos decimales.');return;}
+    if(type==='gasto'&&!category){alert('Un gasto recurrente necesita categoría.');return;}
+    const installmentAmount=end?calculatedInstallment:moneyInput(amount);
+    if(!safeAmount(installmentAmount.toFixed(2))){alert('El importe calculado por cuota debe ser mayor que cero.');return;}
+    onSave({id:rule?.id||nuevoId(),tipo:type,importe:installmentAmount,importeTotal:end?totalValue:undefined,categoriaId:category||undefined,frecuencia:frequency,fechaInicio:start,fechaFin:end||undefined,diaEjecucion:Number(day),nota:note.trim()||undefined,activa:active});
+  };
+  return <Modal title={rule?'Editar pago periódico':'Nueva deuda o movimiento periódico'} subtitle="Si editas una deuda con movimientos asociados, pediremos confirmación antes de recalcularlos." onClose={onClose}>
+    <form onSubmit={submit}>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:11}}>
+        <label><span className="field-label">Frecuencia</span><select className="field" value={frequency} onChange={e=>{const value=e.target.value as Regla['frecuencia'];setFrequency(value);if(value==='semanal')setDay(String((new Date().getDay()+6)%7+1));}} data-testid="select-rule-frequency"><option value="diaria">Diaria</option><option value="semanal">Semanal</option><option value="mensual">Mensual</option><option value="anual">Anual</option></select></label>
+        <label><span className="field-label">Día de ejecución {frequency==='semanal'?'· lunes 1 — domingo 7':''}</span><input className="field" type="number" min="1" max={frequency==='semanal'?7:31} value={day} onChange={e=>setDay(e.target.value)} data-testid="input-rule-day"/></label>
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:11,marginTop:12}}>
+        <label><span className="field-label">Fecha inicial</span><input className="field" type="date" value={start} onChange={e=>setStart(e.target.value)} data-testid="input-rule-start"/></label>
+        <label><span className="field-label">Fecha final · opcional</span><input className="field" type="date" value={end} onChange={e=>setEnd(e.target.value)} data-testid="input-rule-end"/></label>
+      </div>
+      {end?<div style={{fontSize:11,color:'#718074',marginTop:8}}>{installmentCount} {installmentCount===1?'cuota programada':'cuotas programadas'} en el periodo.</div>:null}
+      <div style={{display:'flex',gap:8,marginTop:15,marginBottom:12}}>{(['gasto','ingreso'] as Tipo[]).map(t=><button type="button" key={t} className={`chip ${type===t?'chip-active':''}`} onClick={()=>setType(t)} data-testid={`rule-type-${t}`}>{t==='gasto'?'Gasto':'Ingreso'}</button>)}</div>
+      {end&&<label className="field-label" htmlFor="debt-total-amount">Importe total en EUR<input id="debt-total-amount" className="field" inputMode="decimal" value={totalAmount} onChange={e=>setTotalAmount(e.target.value)} placeholder="0,00" data-testid="input-debt-total-amount" style={{marginTop:7}}/></label>}
+      <label className="field-label" style={{marginTop:end?13:0}} htmlFor="rule-amount">Importe en EUR<input id="rule-amount" className="field" inputMode="decimal" value={end?(calculatedInstallment?calculatedInstallment.toFixed(2).replace('.',','):''):amount} onChange={e=>!end&&setAmount(e.target.value)} readOnly={Boolean(end)} placeholder="0,00" data-testid="input-rule-amount" style={{marginTop:7,background:end?'#f3f1eb':undefined}}/></label>
+      {end&&installmentCount>1&&calculatedInstallment>0&&redondearCentimos(totalValue-calculatedInstallment*(installmentCount-1))!==calculatedInstallment&&<p style={{fontSize:10,color:'#778078',margin:'6px 0 0'}}>La última cuota se ajustará por redondeo para alcanzar el importe total.</p>}
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:11,marginTop:12}}>
+        <label><span className="field-label">Categoría {type==='gasto'?'· obligatoria':'· opcional'}</span><select className="field" value={category} onChange={e=>setCategory(e.target.value)} data-testid="select-rule-category"><option value="">Sin categoría</option>{categories.filter(c=>c.tipo==='ambos'||c.tipo===type).map(c=><option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
+        <label><span className="field-label">Nota opcional</span><input className="field" value={note} onChange={e=>setNote(e.target.value)} data-testid="input-rule-note"/></label>
+      </div>
+      <label style={{display:'flex',alignItems:'center',gap:9,fontSize:12,marginTop:13}}><input type="checkbox" checked={active} onChange={e=>setActive(e.target.checked)} data-testid="checkbox-rule-active"/> Activa</label>
+      <div style={{display:'flex',justifyContent:'flex-end',gap:9,marginTop:18}}><button type="button" className="button button-quiet" onClick={onClose} data-testid="button-cancel-rule">Cancelar</button><button type="submit" className="button button-primary" data-testid="button-save-rule">{rule?'Guardar cambios':'Añadir deuda'}</button></div>
+    </form>
+  </Modal>;
 }
 function NotFound(){return <div className="surface" style={{maxWidth:560,margin:'10vh auto',padding:30,textAlign:'center'}}><div className="eyebrow">PÁGINA NO ENCONTRADA</div><h1 className="display">No encontramos ese lugar.</h1><Link href="/" className="button button-primary" data-testid="link-home">Volver al inicio</Link></div>;}
 
