@@ -9,7 +9,7 @@ import {
 import { crearZip, crearXlsx, descargar, filasCSV, leerZip } from './lib/files';
 import { agregarMovimientos, leerMovimientos, marcarDuplicados, type Lectura } from './lib/importar';
 import { datosVacios, formatEUR, formatoFecha, hoyISO, nuevoId, type Ambito, type Categoria, type DatosUsuario, type Movimiento, type Regla, type Tipo, type VersionLocal } from './lib/model';
-import { fechasProgramadas, redondearCentimos } from './lib/schedule';
+import { cuotaHaciaAbajo, fechasProgramadas, redondearCentimos } from './lib/schedule';
 
 type User = {id:string;alias:string};
 type Notice = {text:string;kind?:'success'|'error'};
@@ -132,35 +132,49 @@ function Navigation({path,alias,logout}:{path:string;alias:string;logout:()=>voi
   </>;
 }
 
+const diaEfectivo=(r:Pick<Regla,'frecuencia'|'fechaInicio'|'diaEjecucion'>)=>{
+  if(r.frecuencia==='diaria')return 0;
+  const start=new Date(`${r.fechaInicio}T12:00:00`);
+  if(r.frecuencia==='semanal')return r.diaEjecucion!==undefined?r.diaEjecucion%7:start.getDay();
+  return r.diaEjecucion||start.getDate();
+};
+const totalEfectivo=(r:Regla)=>r.fechaFin?(r.importeTotal??redondearCentimos(r.importe*fechasProgramadas(r,r.fechaFin).length)):undefined;
 function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)=>DatosUsuario)=>void;show:(s:string,k?:'success'|'error')=>void}){
   const [debtEdit,setDebtEdit]=useState<Regla|null|false>(false);
-  const saveDebt=(debt:Regla)=>{
-    const previous=data.reglas.find(r=>r.id===debt.id);
+  const saveDebt=(submitted:Regla)=>{
+    const previous=data.reglas.find(r=>r.id===submitted.id);
+    // Se conserva lo que el editor no gestiona (p. ej. fechas omitidas).
+    const debt:Regla={...previous,...submitted};
     const linkedMovements=previous?data.movimientos.filter(m=>m.reglaId===debt.id):[];
+    const editedMovements=linkedMovements.filter(m=>m.updatedAt!==m.createdAt);
+    const editedIds=new Set(editedMovements.map(m=>m.id));
     const replacesMovements=Boolean(previous&&linkedMovements.length&&(
       previous.tipo!==debt.tipo||
       previous.importe!==debt.importe||
-      previous.importeTotal!==debt.importeTotal||
+      totalEfectivo(previous)!==totalEfectivo(debt)||
       previous.categoriaId!==debt.categoriaId||
       previous.frecuencia!==debt.frecuencia||
       previous.fechaInicio!==debt.fechaInicio||
       previous.fechaFin!==debt.fechaFin||
-      previous.diaEjecucion!==debt.diaEjecucion||
+      diaEfectivo(previous)!==diaEfectivo(debt)||
       previous.nota!==debt.nota
     ));
     if(replacesMovements&&previous){
-      const count=linkedMovements.length;
+      const count=linkedMovements.length-editedMovements.length;
       const amountChange=previous.importe!==debt.importe
         ?` El importe por cuota pasará de ${formatEUR(previous.importe)} a ${formatEUR(debt.importe)}.`
-        :previous.importeTotal!==debt.importeTotal
+        :totalEfectivo(previous)!==totalEfectivo(debt)
           ?` El importe total pasará de ${previous.importeTotal===undefined?'sin total definido':formatEUR(previous.importeTotal)} a ${debt.importeTotal===undefined?'sin total definido':formatEUR(debt.importeTotal)}.`
           :'';
-      const message=`Esta deuda tiene ${count} movimiento${count===1?'':'s'} automático${count===1?'':'s'} registrado${count===1?'':'s'}. Si continúas, se eliminarán y se volverán a crear con las nuevas fechas e importes.${amountChange} Los demás movimientos se conservarán. ¿Quieres continuar?`;
+      const kept=editedMovements.length
+        ?` Los ${editedMovements.length} movimiento${editedMovements.length===1?'':'s'} que editaste a mano se conservarán tal cual y su fecha no se volverá a generar.`
+        :'';
+      const message=`Esta deuda tiene ${linkedMovements.length} movimiento${linkedMovements.length===1?'':'s'} automático${linkedMovements.length===1?'':'s'} registrado${linkedMovements.length===1?'':'s'}. Si continúas, se eliminarán ${count} y se volverán a crear con las nuevas fechas e importes.${kept}${amountChange} Los demás movimientos se conservarán. ¿Quieres continuar?`;
       if(!window.confirm(message))return;
     }
     update(d=>{
       const reglas=d.reglas.some(r=>r.id===debt.id)?d.reglas.map(r=>r.id===debt.id?debt:r):[...d.reglas,debt];
-      const movements=replacesMovements?d.movimientos.filter(m=>m.reglaId!==debt.id):d.movimientos;
+      const movements=replacesMovements?d.movimientos.filter(m=>m.reglaId!==debt.id||editedIds.has(m.id)):d.movimientos;
       const updated={...d,reglas,movimientos:movements};
       if(!replacesMovements)return updated;
       const cutoff=debt.activa
@@ -168,7 +182,9 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
         :linkedMovements.reduce((latest,m)=>m.fecha>latest?m.fecha:latest,linkedMovements[0].fecha);
       const rulesForRebuild=reglas.map(r=>r.id===debt.id?{...r,activa:true}:r);
       const regenerated=generarPendientes({...updated,reglas:rulesForRebuild},cutoff);
-      return {...regenerated,reglas};
+      // Un movimiento editado puede haber cambiado de fecha: su fecha original (en el id) tampoco se recrea.
+      const base=movements.length;
+      return {...regenerated,reglas,movimientos:regenerated.movimientos.filter((m,i)=>i<base||!editedIds.has(m.id))};
     });
     setDebtEdit(false);
     show(replacesMovements?'Deuda guardada. Sus movimientos se recalcularon con las nuevas fechas e importes.':'Pago periódico guardado. Se generarán sus movimientos pendientes.');
@@ -730,15 +746,21 @@ function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Cat
   const [frequency,setFrequency]=useState<Regla['frecuencia']>(rule?.frecuencia||'mensual');
   const [start,setStart]=useState(rule?.fechaInicio||hoyISO());
   const [end,setEnd]=useState(rule?.fechaFin||'');
-  const [day,setDay]=useState(String(rule?.diaEjecucion??(rule?.frecuencia==='semanal'?(new Date().getDay()+6)%7+1:new Date().getDate())));
+  const [day,setDay]=useState(()=>{
+    if(!rule)return String(new Date().getDate());
+    const effective=diaEfectivo(rule);
+    return String(rule.frecuencia==='semanal'?effective||7:effective||1);
+  });
   const [note,setNote]=useState(rule?.nota||'');
   const [active,setActive]=useState(rule?.activa??true);
   const installmentCount=end&&start<=end
     ?fechasProgramadas({frecuencia:frequency,fechaInicio:start,fechaFin:end,diaEjecucion:Number(day)},end).length
     :0;
   const totalValue=safeAmount(totalAmount)?moneyInput(totalAmount):0;
+  const sameSchedule=Boolean(rule&&rule.fechaFin&&end===rule.fechaFin&&start===rule.fechaInicio&&frequency===rule.frecuencia&&diaEfectivo({frecuencia:frequency,fechaInicio:start,diaEjecucion:Number(day)})===diaEfectivo(rule)&&totalValue===totalEfectivo(rule));
+  // Si no se ha tocado el plazo ni el total, se respeta la cuota ya guardada (reglas antiguas redondeadas al más cercano).
   const calculatedInstallment=installmentCount&&totalValue
-    ?redondearCentimos(totalValue/installmentCount)
+    ?(sameSchedule&&rule?rule.importe:cuotaHaciaAbajo(totalValue,installmentCount))
     :0;
   const submit=(e:FormEvent)=>{
     e.preventDefault();
