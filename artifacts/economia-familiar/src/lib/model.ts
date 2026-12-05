@@ -10,6 +10,8 @@ export interface Regla {
   id: string; tipo: Tipo; importe: number; importeTotal?: number; categoriaId?: string;
   frecuencia: 'diaria' | 'semanal' | 'mensual' | 'anual'; fechaInicio: string; fechaFin?: string;
   diaEjecucion?: number; nota?: string; descripcion?: string; activa: boolean;
+  cuotaFija?: boolean; // total y cuota fija: `fechaFin` la calcula la app. Sin él, deuda anterior o sin total.
+  yaPagado?: number;   // parte del total pagada antes de `fechaInicio`
   omitidas?: string[]; // fechas (YYYY-MM-DD) cuyo movimiento el usuario borró: no se vuelven a generar
 }
 export interface VersionLocal { id: string; fecha: string; size: number; payload: string }
