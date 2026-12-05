@@ -55,13 +55,13 @@ export function descargar(blob:Blob,name:string){
 }
 const esc=(v:unknown)=>`"${String(v??'').replace(/"/g,'""')}"`;
 export function filasCSV(data:DatosUsuario,movs:Movimiento[]){
-  const cats=new Map(data.categorias.map(c=>[c.id,c.nombre]));
-  return [['fecha','tipo','importe','moneda','categoria','nota','origen'],...movs.map(m=>[m.fecha,m.tipo,m.importe.toFixed(2),'EUR',m.categoriaId?cats.get(m.categoriaId)||'':'',m.nota||'',m.origen])].map(r=>r.map(esc).join(';')).join('\r\n');
+  const cats=new Map(data.categorias.map(c=>[c.id,c.nombre])),scopes=new Map(data.ambitos.map(a=>[a.id,a.nombre]));
+  return [['fecha','tipo','importe','moneda','categoria','nota','origen','ambito'],...movs.map(m=>[m.fecha,m.tipo,m.importe.toFixed(2),'EUR',m.categoriaId?cats.get(m.categoriaId)||'':'',m.nota||'',m.origen,m.ambitoId?scopes.get(m.ambitoId)||'':''])].map(r=>r.map(esc).join(';')).join('\r\n');
 }
  
 export function crearXlsx(data:DatosUsuario,movs:Movimiento[]){
-  const cats=new Map(data.categorias.map(c=>[c.id,c.nombre]));
-  const rows=[['fecha','tipo','importe','moneda','categoria','nota','origen'],...movs.map(m=>[m.fecha,m.tipo,m.importe,'EUR',m.categoriaId?cats.get(m.categoriaId)||'':'',m.nota||'',m.origen])];
+  const cats=new Map(data.categorias.map(c=>[c.id,c.nombre])),scopes=new Map(data.ambitos.map(a=>[a.id,a.nombre]));
+  const rows=[['fecha','tipo','importe','moneda','categoria','nota','origen','ambito'],...movs.map(m=>[m.fecha,m.tipo,m.importe,'EUR',m.categoriaId?cats.get(m.categoriaId)||'':'',m.nota||'',m.origen,m.ambitoId?scopes.get(m.ambitoId)||'':''])];
   const workbook=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook,XLSX.utils.aoa_to_sheet(rows),'Movimientos');
   const bytes=XLSX.write(workbook,{bookType:'xlsx',type:'array'}) as ArrayBuffer;

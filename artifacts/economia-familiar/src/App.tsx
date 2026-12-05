@@ -6,6 +6,7 @@ import {
   copiaClara, cifrarCopia, descifrarCopia, validarDatos
 } from './lib/local-data';
 import { crearZip, crearXlsx, descargar, filasCSV, leerZip } from './lib/files';
+import { agregarMovimientos, leerMovimientos, marcarDuplicados, type Lectura } from './lib/importar';
 import { datosVacios, formatEUR, formatoFecha, hoyISO, nuevoId, type Ambito, type Categoria, type DatosUsuario, type Movimiento, type Regla, type Tipo, type VersionLocal } from './lib/model';
 
 type User = {id:string;alias:string};
@@ -386,6 +387,7 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
   const [importBusy,setImportBusy]=useState(false);
   const [exportFormat,setExportFormat]=useState<'csv'|'xlsx'>('csv'),[exportAll,setExportAll]=useState(true),[exportStart,setExportStart]=useState(firstMonth()),[exportEnd,setExportEnd]=useState(lastMonth());
   const [exportState,setExportState]=useState<{status:string;percent:number;size?:number}|null>(null);
+  const [movImport,setMovImport]=useState<(Lectura&{nombre:string})|null>(null),[movDuplicates,setMovDuplicates]=useState(false),[movBusy,setMovBusy]=useState(false),[movInput,setMovInput]=useState(0);
   const [dangerOpen,setDangerOpen]=useState(false),[confirmText,setConfirmText]=useState(''),[checked,setChecked]=useState(false);
   const [returnToDanger,setReturnToDanger]=useState(false);
   const [restoreVersion,setRestoreVersion]=useState<VersionLocal|null>(null);
@@ -466,6 +468,26 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
       saveBlob(blob,`movimientos-${exportAll?'completos':`${exportStart}-${exportEnd}`}.${exportFormat}`);
     }catch(e){setExportState({status:e instanceof Error?e.message:'Error recuperable al generar el archivo.',percent:0});}
   };
+  const movRows=movImport?marcarDuplicados(data,movImport.filas):[];
+  const movDuplicateCount=movRows.filter(r=>r.duplicada).length;
+  const movSelected=movRows.filter(r=>movDuplicates||!r.duplicada);
+  const resetMovImport=()=>{setMovImport(null);setMovDuplicates(false);setMovInput(n=>n+1);};
+  const readMovements=async(file:File|undefined)=>{
+    setMovImport(null);setMovDuplicates(false);
+    if(!file)return;
+    setMovBusy(true);
+    try{setMovImport({...await leerMovimientos(file),nombre:file.name});}
+    catch(e){show(e instanceof Error?e.message:'No se pudo leer el archivo.','error');setMovInput(n=>n+1);}
+    finally{setMovBusy(false);}
+  };
+  const importMovements=()=>{
+    if(!movSelected.length)return;
+    try{
+      const next=agregarMovimientos(makeSnapshot(data),movSelected);
+      validarDatos(next);replace(next);resetMovImport();
+      show(`${movSelected.length} movimientos importados. La versión anterior quedó guardada en Historial.`);
+    }catch(e){show(e instanceof Error?e.message:'No se pudo importar. Tus datos siguen intactos.','error');}
+  };
   const deleteAll=async()=>{
     if(confirmText!=='ELIMINAR MIS DATOS'||!checked||!user)return;
     try{await borrarUsuarioActual(user.id);onDeleted();}
@@ -502,7 +524,7 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
       </div>
       <div style={{display:'flex',gap:9,alignItems:'flex-start',padding:13,borderRadius:12,background:'#f2eadf',marginTop:14,color:'#6a6153'}}><ShieldCheck size={17} style={{flex:'0 0 auto'}}/><p style={{fontSize:11,lineHeight:1.55,margin:0}}>Tus archivos no se suben a ningún servidor. Las copias sin cifrar contienen información financiera legible: guárdalas con cuidado.</p></div>
     </section>;
-    if(tab==='exportar')return <section className="surface" style={{padding:22}}>
+    if(tab==='exportar')return <div style={{display:'grid',gap:14}}><section className="surface" style={{padding:22}}>
       <PanelHeading eyebrow="TUS DATOS, EN TU FORMATO" title="Exportar movimientos" subtitle="Descarga un CSV separado o un libro Excel XLSX real."/>
       <div style={{maxWidth:590,marginTop:19}}>
         <div className="eyebrow">FORMATO</div><div style={{display:'flex',gap:9,marginTop:9}}><button onClick={()=>setExportFormat('csv')} className={`chip ${exportFormat==='csv'?'chip-active':''}`} data-testid="button-export-csv"><FileText size={16}/> CSV</button><button onClick={()=>setExportFormat('xlsx')} className={`chip ${exportFormat==='xlsx'?'chip-active':''}`} data-testid="button-export-xlsx"><FileSpreadsheet size={16}/> Excel · XLSX</button></div>
@@ -511,9 +533,23 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
         <div style={{padding:14,background:'#f5f2ea',borderRadius:13,marginTop:15,fontSize:12,color:'#6f796f'}}>Formato final: <b>{exportFormat.toUpperCase()}</b> · {exportSelection.length} filas · tamaño aproximado {Math.max(1,Math.ceil(new Blob([JSON.stringify(exportSelection)]).size/1024))} KB{exportFormat==='xlsx'?' en libro de Excel':''}.</div>
         {exportState&&<div role="status" data-testid="status-export" style={{marginTop:13,padding:14,border:'1px solid #e5e0d4',borderRadius:13}}><div style={{display:'flex',justifyContent:'space-between',gap:10,fontSize:12}}><strong>{exportState.status}</strong><span className="mono">{exportState.percent}%</span></div><div className="bar" style={{marginTop:10}}><span style={{width:`${exportState.percent}%`,background:'#528369',transition:'width .3s ease'}}/></div>{exportState.size!==undefined&&<div style={{fontSize:11,color:'#737c73',marginTop:6}}>Tamaño {exportState.percent===100?'exacto':'estimado'}: {(exportState.size/1024).toFixed(1)} KB</div>}</div>}
         <button className="button button-primary" onClick={exportMovements} style={{marginTop:15,width:'100%'}} data-testid="button-export-movements"><Download size={16}/> Preparar descarga</button>
-        <p style={{fontSize:11,color:'#7a8278',lineHeight:1.5}}>Se incluirán fecha, tipo, importe, moneda EUR, categoría, nota y origen. No cierres esta ventana hasta que finalice la exportación.</p>
+        <p style={{fontSize:11,color:'#7a8278',lineHeight:1.5}}>Se incluirán fecha, tipo, importe, moneda EUR, categoría, nota, origen y ámbito. No cierres esta ventana hasta que finalice la exportación.</p>
       </div>
-    </section>;
+    </section>
+      <section className="surface" style={{padding:22}}>
+        <PanelHeading eyebrow="TRAE TUS APUNTES" title="Importar movimientos" subtitle="Añade movimientos desde un CSV (separado por ;) o un Excel XLSX. No se sustituye ni se borra nada."/>
+        <label className="field-label" style={{marginTop:18}} htmlFor="movements-file">Archivo CSV o XLSX</label><input key={movInput} className="field" id="movements-file" type="file" accept=".csv,.xlsx" onChange={e=>readMovements(e.target.files?.[0])} data-testid="input-movements-file"/>
+        <p style={{fontSize:11,color:'#7a8278',lineHeight:1.5}}>Columnas necesarias: fecha, tipo, importe y categoria. Opcionales: moneda (EUR), nota, origen y ambito. Las categorías y ámbitos que no existan se crearán.</p>
+        {movBusy&&<div role="status" style={{fontSize:12}}>Leyendo archivo…</div>}
+        {movImport&&<div data-testid="preview-import-movements" style={{marginTop:13}}>
+          <div style={{padding:14,background:'#f5f2ea',borderRadius:13,fontSize:12,color:'#6f796f'}}><b>{movImport.nombre}</b> · {movRows.length-movDuplicateCount} nuevas · {movDuplicateCount} posibles duplicadas · {movImport.errores.length} con errores</div>
+          {movImport.errores.length>0&&<ul style={{fontSize:12,color:'#a75549',lineHeight:1.6,maxHeight:120,overflow:'auto'}}>{movImport.errores.map(e=><li key={e.linea}>Fila {e.linea}: {e.motivo}</li>)}</ul>}
+          {movRows.length>0&&<div style={{overflow:'auto',maxHeight:260,marginTop:11,border:'1px solid #e5e0d4',borderRadius:13}}><table style={{width:'100%',fontSize:11,borderCollapse:'collapse',textAlign:'left'}}><thead><tr>{['Fecha','Tipo','Importe','Categoría','Ámbito','Nota','Estado'].map(h=><th key={h} style={{padding:'8px 9px'}}>{h}</th>)}</tr></thead><tbody>{movRows.slice(0,100).map(r=><tr key={r.linea} style={{borderTop:'1px solid #e5e0d4',opacity:r.duplicada&&!movDuplicates?.55:1}}>{[formatoFecha(r.fecha),r.tipo,formatEUR(r.importe),r.categoria,r.ambito,r.nota,r.duplicada?'Posible duplicada':'Nueva'].map((v,n)=><td key={n} style={{padding:'7px 9px'}}>{v}</td>)}</tr>)}</tbody></table></div>}
+          {movRows.length>100&&<div style={{fontSize:11,color:'#737c73',marginTop:6}}>Se muestran las primeras 100 de {movRows.length} filas válidas.</div>}
+          {movDuplicateCount>0&&<label style={{display:'flex',gap:8,alignItems:'center',fontSize:12,marginTop:11}}><input type="checkbox" checked={movDuplicates} onChange={e=>setMovDuplicates(e.target.checked)} data-testid="checkbox-import-duplicates"/> Importar también las posibles duplicadas</label>}
+          <div style={{display:'flex',gap:9,marginTop:13}}><button className="button button-secondary" onClick={resetMovImport} data-testid="button-cancel-import-movements">Cancelar</button><button className="button button-primary" disabled={!movSelected.length} onClick={importMovements} style={{flex:1,opacity:movSelected.length?1:.55}} data-testid="button-import-movements"><Upload size={16}/> Importar {movSelected.length} movimientos</button></div>
+        </div>}
+      </section></div>;
     if(tab==='historial')return <section className="surface" style={{padding:22}}>
       <PanelHeading eyebrow="PUNTOS DE RESTAURACIÓN LOCALES" title="Historial de copias" subtitle="Cada versión conserva movimientos, categorías, ámbitos y reglas." action={<button className="button button-primary" onClick={createSnapshot} data-testid="button-create-snapshot"><Plus size={16}/> Guardar versión</button>}/>
       {!data.versiones.length?<EmptyState title="Aún no hay versiones guardadas" text="Crea una versión antes de hacer cambios importantes. Se conserva solo en este dispositivo."/>:<div style={{display:'grid',gap:10,marginTop:18}}>{data.versiones.map(v=><div key={v.id} data-testid={`snapshot-row-${v.id}`} style={{display:'flex',alignItems:'center',gap:13,padding:14,border:'1px solid #e8e3d9',borderRadius:14,background:'#fffdf8',flexWrap:'wrap'}}><div style={{width:39,height:39,borderRadius:13,display:'grid',placeItems:'center',background:'#e8eee7',color:'#477357'}}><FileArchive size={17}/></div><div style={{flex:1,minWidth:150}}><strong style={{fontSize:13}}>{new Intl.DateTimeFormat('es-ES',{dateStyle:'medium',timeStyle:'short'}).format(new Date(v.fecha))}</strong><div className="mono" style={{fontSize:10,color:'#81877e',marginTop:4}}>ID {v.id} · {(v.size/1024).toFixed(1)} KB</div></div><button className="button button-quiet" onClick={()=>downloadSnapshot(v)} data-testid={`button-download-snapshot-${v.id}`} style={{minHeight:37,padding:'0 10px',fontSize:11}}><Download size={14}/> Descargar</button><button className="button button-quiet" onClick={()=>setRestoreVersion(v)} data-testid={`button-restore-snapshot-${v.id}`} style={{minHeight:37,padding:'0 10px',fontSize:11}}><RotateCcw size={14}/> Restaurar</button></div>)}</div>}
