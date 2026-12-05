@@ -121,8 +121,13 @@ const diaEfectivo=(r:Pick<Regla,'frecuencia'|'fechaInicio'|'diaEjecucion'>)=>{
   return r.diaEjecucion||start.getDate();
 };
 const totalEfectivo=(r:Regla)=>r.cuotaFija?r.importeTotal:r.fechaFin?(r.importeTotal??redondearCentimos(r.importe*fechasProgramadas(r,r.fechaFin).length)):undefined;
+const makeSnapshot=(d:DatosUsuario)=>{
+  const snap={...d,versiones:[]};const payload=JSON.stringify(snap);const version:VersionLocal={id:nuevoId().slice(0,8).toUpperCase(),fecha:new Date().toISOString(),size:new Blob([payload]).size,payload};
+  return {...d,versiones:[version,...d.versiones]};
+};
 function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)=>DatosUsuario)=>void;show:(s:string,k?:'success'|'error')=>void}){
   const [debtEdit,setDebtEdit]=useState<Regla|null|false>(false);
+  const [debtDelete,setDebtDelete]=useState<Regla|null>(null);
   const saveDebt=(submitted:Regla)=>{
     const previous=data.reglas.find(r=>r.id===submitted.id);
     // Se conserva lo que el editor no gestiona (p. ej. fechas omitidas).
@@ -174,7 +179,17 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
     show(replacesMovements?'Pago programado guardado. Sus movimientos se recalcularon con las nuevas fechas e importes.':'Pago periódico guardado. Se generarán sus movimientos pendientes.');
   };
   const toggleDebt=(id:string)=>update(d=>({...d,reglas:d.reglas.map(r=>r.id===id?{...r,activa:!r.activa}:r)}));
-  const deleteDebt=(id:string)=>update(d=>({...d,reglas:d.reglas.filter(r=>r.id!==id)}));
+  const deleteMovements=debtDelete?data.movimientos.filter(m=>m.reglaId===debtDelete.id):[];
+  const deleteName=debtDelete?debtDelete.descripcion||debtDelete.nota||data.categorias.find(x=>x.id===debtDelete.categoriaId)?.nombre||(debtDelete.tipo==='ingreso'?'Ingreso':'Gasto'):'';
+  const deleteDebt=(id:string,withMovements=false)=>{
+    update(d=>{
+      // Antes de borrar movimientos se guarda una versión que permite recuperarlos.
+      const base=withMovements?makeSnapshot(d):d;
+      return {...base,reglas:base.reglas.filter(r=>r.id!==id),movimientos:withMovements?base.movimientos.filter(m=>m.reglaId!==id):base.movimientos};
+    });
+    setDebtDelete(null);
+    show(withMovements?'Pago programado y movimientos eliminados. Puedes recuperarlos desde Configuración → Historial.':'Pago programado eliminado.');
+  };
   return <div className="page-enter" style={{maxWidth:850,margin:'0 auto'}}>
     <section className="surface" style={{padding:'clamp(18px,4vw,26px)'}}>
       <PanelHeading eyebrow="GASTOS E INGRESOS PERIÓDICOS" title="Pagos programados" subtitle="Administra deudas, cuotas e ingresos periódicos que quieres registrar automáticamente." action={<button className="button button-primary" onClick={()=>setDebtEdit(null)} data-testid="button-add-debt"><Plus size={16}/> Añadir pago</button>}/>
@@ -185,13 +200,24 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
           <span style={{fontSize:10,fontWeight:700,color:debt.activa?'#3d7659':'#87877b',background:debt.activa?'#e8f0e8':'#efede7',padding:'6px 8px',borderRadius:8}}>{debt.activa?'ACTIVA':'PAUSADA'}</span>
           <button className="button button-quiet" aria-label={`${debt.activa?'Pausar':'Activar'} pago programado${label}`} onClick={()=>toggleDebt(debt.id)} data-testid={`button-toggle-debt-${debt.id}`} style={{minHeight:36,padding:'0 9px',fontSize:11}}>{debt.activa?'Pausar':'Activar'}</button>
           <button className="button button-quiet" aria-label={`Editar pago programado${label}`} onClick={()=>setDebtEdit(debt)} data-testid={`button-edit-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px'}}><Pencil size={14}/></button>
-          <button className="button button-quiet" aria-label={`Eliminar pago programado${label}`} onClick={()=>{if(confirm('¿Eliminar este pago periódico? Los movimientos ya generados se conservarán.'))deleteDebt(debt.id);}} data-testid={`button-delete-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px',color:'#a75549'}}><Trash2 size={14}/></button>
+          <button className="button button-quiet" aria-label={`Eliminar pago programado${label}`} onClick={()=>setDebtDelete(debt)} data-testid={`button-delete-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px',color:'#a75549'}}><Trash2 size={14}/></button>
         </div>
         <DebtProgress debt={debt} data={data}/>
       </article>})}</div>}
-      <div style={{fontSize:12,color:'#727b72',marginTop:17,padding:13,borderRadius:12,background:'#f5f2ea'}}>Al cambiar fechas o datos del pago, te pediremos confirmación antes de recalcular sus movimientos. Al eliminar una programación, los movimientos ya registrados se conservan.</div>
+      <div style={{fontSize:12,color:'#727b72',marginTop:17,padding:13,borderRadius:12,background:'#f5f2ea'}}>Al cambiar fechas o datos del pago, te pediremos confirmación antes de recalcular sus movimientos. Al eliminar una programación, puedes conservar sus movimientos registrados o eliminarlos también.</div>
     </section>
     {debtEdit!==false&&<RuleEditor rule={debtEdit||undefined} movements={data.movimientos} categories={data.categorias} onClose={()=>setDebtEdit(false)} onSave={saveDebt}/>}
+    {debtDelete&&<Modal title="Eliminar pago programado" onClose={()=>setDebtDelete(null)}>
+      <p style={{fontSize:13,lineHeight:1.6,marginTop:0,overflowWrap:'anywhere'}} data-testid="text-delete-debt-summary"><strong>{deleteName}</strong><br/>{deleteMovements.length?`Tiene ${deleteMovements.length} movimiento${deleteMovements.length===1?' apuntado, que suma':'s apuntados, que suman'} ${formatEUR(redondearCentimos(deleteMovements.reduce((sum,m)=>sum+m.importe,0)))}.`:'No tiene movimientos apuntados.'}</p>
+      {deleteMovements.length>0&&<div style={{padding:14,borderRadius:13,background:'#f7e9e3',fontSize:12,lineHeight:1.55,color:'#7d463b'}} data-testid="text-delete-debt-warning">Si eliminas también los pagos, se borrarán todos sus movimientos, incluidos los que editaste a mano. No hay «Deshacer», pero antes guardaremos una versión que puedes restaurar desde Configuración → Historial. Al restaurarla, todos tus datos vuelven a ese momento.</div>}
+      <div style={{display:'flex',justifyContent:'flex-end',flexWrap:'wrap',gap:8,marginTop:19}}>
+        <button className="button button-quiet" onClick={()=>setDebtDelete(null)} data-testid="button-cancel-debt-delete">Cancelar</button>
+        {deleteMovements.length?<>
+          <button className="button button-danger" onClick={()=>deleteDebt(debtDelete.id,true)} data-testid="button-delete-debt-with-movements">Eliminar también los pagos</button>
+          <button className="button button-primary" autoFocus onClick={()=>deleteDebt(debtDelete.id)} data-testid="button-delete-debt-keep-movements">Eliminar y conservar los pagos</button>
+        </>:<button className="button button-danger" onClick={()=>deleteDebt(debtDelete.id)} data-testid="button-confirm-debt-delete">Eliminar</button>}
+      </div>
+    </Modal>}
   </div>;
 }
 
@@ -557,10 +583,6 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
   };
   const addScope=(scope:Ambito)=>{update(d=>({...d,ambitos:scope.id&&d.ambitos.some(a=>a.id===scope.id)?d.ambitos.map(a=>a.id===scope.id?scope:a):[...d.ambitos,scope]}));setScopeEdit(false);show('Ámbito guardado.');};
   const deleteScope=(scope:Ambito)=>{if(!confirm(`Eliminar el ámbito «${scope.nombre}»? Sus movimientos se conservarán sin ámbito.`))return;update(d=>({...d,ambitos:d.ambitos.filter(a=>a.id!==scope.id),movimientos:d.movimientos.map(m=>m.ambitoId===scope.id?{...m,ambitoId:undefined}:m)}));show('Ámbito eliminado; los movimientos se conservan.');};
-  const makeSnapshot=(d:DatosUsuario)=>{
-    const snap={...d,versiones:[]};const payload=JSON.stringify(snap);const version:VersionLocal={id:nuevoId().slice(0,8).toUpperCase(),fecha:new Date().toISOString(),size:new Blob([payload]).size,payload};
-    return {...d,versiones:[version,...d.versiones]};
-  };
   const createBackup=async()=>{
     try{const copy=backupEncrypted?await cifrarCopia(data,user?.alias||''):copiaClara(data);const blob=crearZip([{name:'economia-familiar.json',content:JSON.stringify(copy)}]);saveBlob(blob,`casa-en-orden-copia-${hoyISO()}.zip`);show(`Copia descargada · ${(blob.size/1024).toFixed(1)} KB.`);if(returnToDanger){setReturnToDanger(false);setTab('peligro');setDangerOpen(true);}}
     catch(e){show(e instanceof Error?e.message:'No se pudo crear la copia.','error');}
