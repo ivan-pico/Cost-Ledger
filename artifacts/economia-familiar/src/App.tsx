@@ -44,7 +44,7 @@ function generarPendientes(data:DatosUsuario,hasta=hoyISO()):DatosUsuario{
     const scheduled=fechasProgramadas(rule,now);
     const allInstallments=rule.fechaFin?fechasProgramadas(rule,rule.fechaFin):[];
     for(const day of scheduled){
-      if(out.movimientos.some(m=>m.reglaId===rule.id&&m.fecha===day))continue;
+      if(out.movimientos.some(m=>m.reglaId===rule.id&&m.fecha===day)||rule.omitidas?.includes(day))continue;
       const isFinalInstallment=Boolean(rule.importeTotal&&rule.fechaFin&&allInstallments.length&&day===allInstallments.at(-1));
       const amount=isFinalInstallment
         ?redondearCentimos(rule.importeTotal!-rule.importe*(allInstallments.length-1))
@@ -74,8 +74,8 @@ function App(){
     catch(e){show(e instanceof Error?e.message:'No se pudo abrir el espacio local.','error');}
   };
   const commitDelete=(id=deleted?.id)=>{if(!id)return;update(d=>({...d,movimientos:d.movimientos.filter(m=>m.id!==id)}));setDeleted(current=>current?.id===id?null:current);};
-  const removeMovement=(m:Movimiento)=>{if(deleteTimer.current)clearTimeout(deleteTimer.current);if(deleted)commitDelete(deleted.id);setDeleted(m);update(d=>({...d,movimientos:d.movimientos.filter(x=>x.id!==m.id)}));deleteTimer.current=setTimeout(()=>commitDelete(m.id),10000);};
-  const undoDelete=()=>{if(deleteTimer.current)clearTimeout(deleteTimer.current);if(deleted)update(d=>d.movimientos.some(m=>m.id===deleted.id)?d:{...d,movimientos:[deleted,...d.movimientos]});setDeleted(null);};
+  const removeMovement=(m:Movimiento)=>{if(deleteTimer.current)clearTimeout(deleteTimer.current);if(deleted)commitDelete(deleted.id);setDeleted(m);update(d=>({...d,movimientos:d.movimientos.filter(x=>x.id!==m.id),reglas:m.reglaId?d.reglas.map(r=>r.id===m.reglaId?{...r,omitidas:[...new Set([...(r.omitidas||[]),m.fecha])]}:r):d.reglas}));deleteTimer.current=setTimeout(()=>commitDelete(m.id),10000);};
+  const undoDelete=()=>{if(deleteTimer.current)clearTimeout(deleteTimer.current);if(deleted)update(d=>{const reglas=deleted.reglaId?d.reglas.map(r=>r.id===deleted.reglaId&&r.omitidas?.includes(deleted.fecha)?{...r,omitidas:r.omitidas.filter(f=>f!==deleted.fecha)}:r):d.reglas;return d.movimientos.some(m=>m.id===deleted.id)?{...d,reglas}:{...d,reglas,movimientos:[deleted,...d.movimientos]};});setDeleted(null);};
   const logout=()=>{if(deleted)commitDelete();cerrarSesion();setUser(null);setLoc('/');};
   const path=loc.split('?')[0];
   return <div className="app-shell">
@@ -574,7 +574,7 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
         incoming.ambitos.forEach(a=>{const same=scopes.find(x=>x.id===a.id);const target=same?(same.nombre===a.nombre?same.id:nuevoId()):a.id;scopeIds.set(a.id,target);if(!scopes.some(x=>x.id===target))scopes.push({...a,id:target});});
         // Mismo id = mismo registro: la copia importada sustituye al existente en vez de duplicarlo.
         const rules=[...data.reglas],ruleIndex=new Map(rules.map((r,i)=>[r.id,i]));
-        incoming.reglas.forEach(r=>{const rule={...r,categoriaId:r.categoriaId?catIds.get(r.categoriaId):undefined};const i=ruleIndex.get(r.id);if(i!==undefined)rules[i]=rule;else{ruleIndex.set(r.id,rules.length);rules.push(rule);}});
+        incoming.reglas.forEach(r=>{const rule={...r,categoriaId:r.categoriaId?catIds.get(r.categoriaId):undefined};const i=ruleIndex.get(r.id);if(i!==undefined){const om=[...new Set([...(rules[i].omitidas||[]),...(r.omitidas||[])])];rules[i]=om.length?{...rule,omitidas:om}:rule;}else{ruleIndex.set(r.id,rules.length);rules.push(rule);}});
         const movs=[...data.movimientos],movIndex=new Map(movs.map((m,i)=>[m.id,i])),added:Movimiento[]=[];
         incoming.movimientos.forEach(m=>{const mov={...m,categoriaId:m.categoriaId?catIds.get(m.categoriaId):undefined,ambitoId:m.ambitoId?scopeIds.get(m.ambitoId):undefined};const i=movIndex.get(m.id);if(i!==undefined)movs[i]=mov;else{movIndex.set(m.id,-1);added.push(mov);}});
         next={...makeSnapshot(data),categorias:cats,ambitos:scopes,movimientos:[...added,...movs],reglas:rules};
