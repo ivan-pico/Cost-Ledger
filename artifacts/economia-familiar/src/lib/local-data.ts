@@ -38,8 +38,7 @@ export async function identidadHash(alias: string, correo: string) {
   return digest(`${alias.normalize('NFKC').trim().toLocaleLowerCase('es')}|${correo.trim().toLocaleLowerCase('es')}`);
 }
 function guardarSesion(user: {id:string;alias:string}) {
-  localStorage.setItem(KEY_SESSION,JSON.stringify(user));
-  sessionStorage.removeItem(KEY_SESSION);
+  sessionStorage.setItem(KEY_SESSION,JSON.stringify(user));
 }
 function leerSesion(raw: string|null): {id:string;alias:string}|null {
   if(!raw)return null;
@@ -71,11 +70,9 @@ export async function accederUsuario(alias: string, correo: string) {
 }
 export function sesionActual(): {id:string;alias:string}|null {
   try {
-    const stored=localStorage.getItem(KEY_SESSION);
-    if(stored)return leerSesion(stored);
-    const legacy=leerSesion(sessionStorage.getItem(KEY_SESSION));
-    if(legacy)guardarSesion(legacy);
-    return legacy;
+    // Versión antigua: el alias (clave de cifrado) quedaba en claro en localStorage. Se borra sin migrar.
+    localStorage.removeItem(KEY_SESSION);
+    return leerSesion(sessionStorage.getItem(KEY_SESSION));
   } catch { return null; }
 }
 export function cerrarSesion() {

@@ -48,3 +48,8 @@ export function fechasProgramadas(schedule: Schedule, hasta: string): string[] {
 export function redondearCentimos(cantidad: number): number {
   return Math.round((cantidad + Number.EPSILON) * 100) / 100;
 }
+
+// Cuota redondeada hacia abajo a céntimos: la última cuota absorbe la diferencia y la suma es exactamente el total.
+export function cuotaHaciaAbajo(total: number, cuotas: number): number {
+  return Math.floor(total * 100 / cuotas + 1e-9) / 100;
+}
