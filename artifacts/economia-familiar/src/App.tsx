@@ -9,7 +9,7 @@ import {
 import { crearZip, crearXlsx, descargar, filasCSV, leerZip } from './lib/files';
 import { agregarMovimientos, leerMovimientos, marcarDuplicados, type Lectura } from './lib/importar';
 import { datosVacios, formatEUR, formatoFecha, hoyISO, nuevoId, type Ambito, type Categoria, type DatosUsuario, type Movimiento, type Regla, type Tipo, type VersionLocal } from './lib/model';
-import { cuotaHaciaAbajo, fechasProgramadas, redondearCentimos } from './lib/schedule';
+import { LIMITE_PAGOS, editadoAMano, fechaOriginal, fechasProgramadas, generarPendientes, planificarPagos, redondearCentimos } from './lib/schedule';
 
 type User = {id:string;alias:string};
 type Notice = {text:string;kind?:'success'|'error'};
@@ -38,24 +38,6 @@ function useLocalData(user:User|null){
   const retrySave=()=>{if(user)void guardarDatos(user.id,user.alias,ref.current).then(()=>setSaveError(null)).catch(e=>setSaveError(e instanceof Error?e.message:'No se pudieron guardar los cambios.'));};
   return {data,loading,readyFor,loadError,saveError,retry:()=>setLoadAttempt(n=>n+1),retrySave,update,replace:(d:DatosUsuario)=>{ref.current=d;setData(d);if(user)void guardarDatos(user.id,user.alias,d).then(()=>setSaveError(null)).catch(e=>setSaveError(e instanceof Error?e.message:'No se pudieron guardar los cambios.'));}};
 }
-function generarPendientes(data:DatosUsuario,hasta=hoyISO()):DatosUsuario{
-  const out={...data,movimientos:[...data.movimientos]};const now=hasta;
-  for(const rule of data.reglas.filter(r=>r.activa)){
-    const scheduled=fechasProgramadas(rule,now);
-    const allInstallments=rule.fechaFin?fechasProgramadas(rule,rule.fechaFin):[];
-    for(const day of scheduled){
-      if(out.movimientos.some(m=>m.reglaId===rule.id&&m.fecha===day)||rule.omitidas?.includes(day))continue;
-      const isFinalInstallment=Boolean(rule.importeTotal&&rule.fechaFin&&allInstallments.length&&day===allInstallments.at(-1));
-      const amount=isFinalInstallment
-        ?redondearCentimos(rule.importeTotal!-rule.importe*(allInstallments.length-1))
-        :rule.importe;
-      const nowIso=new Date().toISOString();
-      out.movimientos.push({id:`${rule.id}-${day}`,tipo:rule.tipo,importe:Math.max(0.01,amount),fecha:day,categoriaId:rule.categoriaId,nota:rule.nota||rule.descripcion,origen:'recurrente',reglaId:rule.id,createdAt:nowIso,updatedAt:nowIso});
-    }
-  }
-  return out;
-}
-
 function App(){
   const [user,setUser]=useState<User|null>(()=>sesionActual());
   const [loc,setLoc]=useLocation();
@@ -66,16 +48,16 @@ function App(){
   const show=(text:string,kind:'success'|'error'='success')=>{setNotice({text,kind});window.setTimeout(()=>setNotice(null),3600);};
   useEffect(()=>{if(user&&loc==='/')setLoc('/registro');else if(!user&&loc!=='/')setLoc('/');},[user?.id,loc]);
   useEffect(()=>{if(deleted&&loc!='/dashboard'){if(deleteTimer.current)clearTimeout(deleteTimer.current);update(d=>({...d,movimientos:d.movimientos.filter(m=>m.id!==deleted.id)}));setDeleted(null);}},[loc]);
-  useEffect(()=>{if(user&&readyFor===user.id){const d=generarPendientes(data);if(d.movimientos.length!==data.movimientos.length)replace(d);}},[user?.id,readyFor,data]);
-  useEffect(()=>{if(!user||readyFor!==user.id)return;const timer=window.setInterval(()=>{const next=generarPendientes(data);if(next.movimientos.length!==data.movimientos.length)replace(next);},60_000);return()=>window.clearInterval(timer);},[user?.id,readyFor,data]);
+  useEffect(()=>{if(user&&readyFor===user.id){const d=generarPendientes(data,hoyISO());if(d!==data)replace(d);}},[user?.id,readyFor,data]);
+  useEffect(()=>{if(!user||readyFor!==user.id)return;const timer=window.setInterval(()=>{const next=generarPendientes(data,hoyISO());if(next!==data)replace(next);},60_000);return()=>window.clearInterval(timer);},[user?.id,readyFor,data]);
   const login=async(alias:string,email:string,create:boolean)=>{
     if(!alias.trim()||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())){show('Revisa el alias y escribe un correo válido.','error');return;}
     try{const u=create?await crearUsuario(alias,email):await accederUsuario(alias,email);setUser(u);setLoc('/registro');show(create?'Tu espacio local está listo.':'Bienvenida de nuevo.');}
     catch(e){show(e instanceof Error?e.message:'No se pudo abrir el espacio local.','error');}
   };
   const commitDelete=(id=deleted?.id)=>{if(!id)return;update(d=>({...d,movimientos:d.movimientos.filter(m=>m.id!==id)}));setDeleted(current=>current?.id===id?null:current);};
-  const removeMovement=(m:Movimiento)=>{if(deleteTimer.current)clearTimeout(deleteTimer.current);if(deleted)commitDelete(deleted.id);setDeleted(m);update(d=>({...d,movimientos:d.movimientos.filter(x=>x.id!==m.id),reglas:m.reglaId?d.reglas.map(r=>r.id===m.reglaId?{...r,omitidas:[...new Set([...(r.omitidas||[]),m.fecha])]}:r):d.reglas}));deleteTimer.current=setTimeout(()=>commitDelete(m.id),10000);};
-  const undoDelete=()=>{if(deleteTimer.current)clearTimeout(deleteTimer.current);if(deleted)update(d=>{const reglas=deleted.reglaId?d.reglas.map(r=>r.id===deleted.reglaId&&r.omitidas?.includes(deleted.fecha)?{...r,omitidas:r.omitidas.filter(f=>f!==deleted.fecha)}:r):d.reglas;return d.movimientos.some(m=>m.id===deleted.id)?{...d,reglas}:{...d,reglas,movimientos:[deleted,...d.movimientos]};});setDeleted(null);};
+  const removeMovement=(m:Movimiento)=>{if(deleteTimer.current)clearTimeout(deleteTimer.current);if(deleted)commitDelete(deleted.id);setDeleted(m);update(d=>({...d,movimientos:d.movimientos.filter(x=>x.id!==m.id),reglas:m.reglaId?d.reglas.map(r=>r.id===m.reglaId?{...r,omitidas:[...new Set([...(r.omitidas||[]),fechaOriginal(m)])]}:r):d.reglas}));deleteTimer.current=setTimeout(()=>commitDelete(m.id),10000);};
+  const undoDelete=()=>{if(deleteTimer.current)clearTimeout(deleteTimer.current);if(deleted)update(d=>{const reglas=deleted.reglaId?d.reglas.map(r=>r.id===deleted.reglaId&&r.omitidas?.includes(fechaOriginal(deleted))?{...r,omitidas:r.omitidas.filter(f=>f!==fechaOriginal(deleted))}:r):d.reglas;return d.movimientos.some(m=>m.id===deleted.id)?{...d,reglas}:{...d,reglas,movimientos:[deleted,...d.movimientos]};});setDeleted(null);};
   const logout=()=>{if(deleted)commitDelete();cerrarSesion();setUser(null);setLoc('/');};
   const path=loc.split('?')[0];
   return <div className="app-shell">
@@ -138,7 +120,7 @@ const diaEfectivo=(r:Pick<Regla,'frecuencia'|'fechaInicio'|'diaEjecucion'>)=>{
   if(r.frecuencia==='semanal')return r.diaEjecucion!==undefined?r.diaEjecucion%7:start.getDay();
   return r.diaEjecucion||start.getDate();
 };
-const totalEfectivo=(r:Regla)=>r.fechaFin?(r.importeTotal??redondearCentimos(r.importe*fechasProgramadas(r,r.fechaFin).length)):undefined;
+const totalEfectivo=(r:Regla)=>r.cuotaFija?r.importeTotal:r.fechaFin?(r.importeTotal??redondearCentimos(r.importe*fechasProgramadas(r,r.fechaFin).length)):undefined;
 function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)=>DatosUsuario)=>void;show:(s:string,k?:'success'|'error')=>void}){
   const [debtEdit,setDebtEdit]=useState<Regla|null|false>(false);
   const saveDebt=(submitted:Regla)=>{
@@ -146,7 +128,7 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
     // Se conserva lo que el editor no gestiona (p. ej. fechas omitidas).
     const debt:Regla={...previous,...submitted};
     const linkedMovements=previous?data.movimientos.filter(m=>m.reglaId===debt.id):[];
-    const editedMovements=linkedMovements.filter(m=>m.updatedAt!==m.createdAt);
+    const editedMovements=linkedMovements.filter(editadoAMano);
     const editedIds=new Set(editedMovements.map(m=>m.id));
     const replacesMovements=Boolean(previous&&linkedMovements.length&&(
       previous.tipo!==debt.tipo||
@@ -155,7 +137,10 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
       previous.categoriaId!==debt.categoriaId||
       previous.frecuencia!==debt.frecuencia||
       previous.fechaInicio!==debt.fechaInicio||
-      previous.fechaFin!==debt.fechaFin||
+      previous.cuotaFija!==debt.cuotaFija||
+      previous.yaPagado!==debt.yaPagado||
+      // Con cuota fija la fecha final es calculada: no cuenta como cambio.
+      (!debt.cuotaFija&&previous.fechaFin!==debt.fechaFin)||
       diaEfectivo(previous)!==diaEfectivo(debt)||
       previous.nota!==debt.nota
     ));
@@ -182,9 +167,8 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
         :linkedMovements.reduce((latest,m)=>m.fecha>latest?m.fecha:latest,linkedMovements[0].fecha);
       const rulesForRebuild=reglas.map(r=>r.id===debt.id?{...r,activa:true}:r);
       const regenerated=generarPendientes({...updated,reglas:rulesForRebuild},cutoff);
-      // Un movimiento editado puede haber cambiado de fecha: su fecha original (en el id) tampoco se recrea.
-      const base=movements.length;
-      return {...regenerated,reglas,movimientos:regenerated.movimientos.filter((m,i)=>i<base||!editedIds.has(m.id))};
+      // Se recupera el estado de pausa, conservando la fecha final recalculada.
+      return {...regenerated,reglas:regenerated.reglas.map(r=>r.id===debt.id?{...r,activa:debt.activa}:r)};
     });
     setDebtEdit(false);
     show(replacesMovements?'Pago programado guardado. Sus movimientos se recalcularon con las nuevas fechas e importes.':'Pago periódico guardado. Se generarán sus movimientos pendientes.');
@@ -207,7 +191,7 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
       </article>})}</div>}
       <div style={{fontSize:12,color:'#727b72',marginTop:17,padding:13,borderRadius:12,background:'#f5f2ea'}}>Al cambiar fechas o datos del pago, te pediremos confirmación antes de recalcular sus movimientos. Al eliminar una programación, los movimientos ya registrados se conservan.</div>
     </section>
-    {debtEdit!==false&&<RuleEditor rule={debtEdit||undefined} categories={data.categorias} onClose={()=>setDebtEdit(false)} onSave={saveDebt}/>}
+    {debtEdit!==false&&<RuleEditor rule={debtEdit||undefined} movements={data.movimientos} categories={data.categorias} onClose={()=>setDebtEdit(false)} onSave={saveDebt}/>}
   </div>;
 }
 
@@ -216,14 +200,21 @@ function DebtProgress({debt,data}:{debt:Regla;data:DatosUsuario}){
   data.movimientos.filter(m=>m.reglaId===debt.id).forEach(m=>payments.set(m.fecha,m));
   const completed=[...payments.values()].sort((a,b)=>a.fecha.localeCompare(b.fecha));
   const paidAmount=redondearCentimos(completed.reduce((sum,m)=>sum+m.importe,0));
-  const finiteTerm=Boolean(debt.fechaFin);
-  const totalInstallments=finiteTerm?fechasProgramadas(debt,debt.fechaFin!).length:0;
-  const paidInstallments=finiteTerm?Math.min(completed.length,totalInstallments):completed.length;
+  // Con cuota fija se cuentan los movimientos (dos pueden compartir fecha) y el plazo sale del plan.
+  const plan=debt.cuotaFija?planificarPagos(debt,data.movimientos):undefined;
+  const alreadyPaid=plan?debt.yaPagado??0:0;
+  const recorded=plan?plan.pagos.filter(p=>p.movimiento):[];
+  const finiteTerm=Boolean(plan||debt.fechaFin);
+  const totalInstallments=plan?plan.pagos.length:finiteTerm?fechasProgramadas(debt,debt.fechaFin!).length:0;
+  const paidInstallments=plan?recorded.length:finiteTerm?Math.min(completed.length,totalInstallments):completed.length;
   const totalAmount=finiteTerm?(debt.importeTotal??redondearCentimos(debt.importe*totalInstallments)):undefined;
-  const amountPaid=finiteTerm?Math.min(paidAmount,totalAmount!):paidAmount;
+  const paidSum=plan?redondearCentimos(alreadyPaid+recorded.reduce((sum,p)=>sum+p.importe,0)):paidAmount;
+  const amountPaid=finiteTerm?Math.min(paidSum,totalAmount!):paidSum;
   const remainingAmount=finiteTerm?redondearCentimos(Math.max(0,totalAmount!-amountPaid)):undefined;
-  const segments=finiteTerm?Math.max(1,totalInstallments):Math.min(Math.max(paidInstallments+1,4),12);
-  const filled=finiteTerm
+  const segments=finiteTerm?Math.max(1,Math.min(totalInstallments,60)):Math.min(Math.max(paidInstallments+1,4),12);
+  const filled=plan
+    ?amountPaid/totalAmount!*segments
+    :finiteTerm
     ?Math.floor(paidInstallments/Math.max(1,totalInstallments)*segments)
     :Math.min(paidInstallments,segments-1);
   const progress=Math.min(100,filled/segments*100);
@@ -243,7 +234,7 @@ function DebtProgress({debt,data}:{debt:Regla;data:DatosUsuario}){
       <span style={{position:'absolute',inset:'0 auto 0 0',width:`${progress}%`,background:'#56856b'}}/>
       <span style={{position:'absolute',inset:0,pointerEvents:'none',backgroundImage:'linear-gradient(90deg, transparent calc(100% - 1px), rgba(255,255,255,.95) calc(100% - 1px))',backgroundSize:`${100/segments}% 100%`,backgroundRepeat:'repeat'}}/>
     </div>
-    <div style={{fontSize:10,color:'#778078',marginTop:7}}>{finiteTerm?`${paidInstallments} de ${totalInstallments} ${income?'cobros · importe por cobro':'cuotas · importe por cuota'} ${formatEUR(debt.importe)}`:income?'Saldo pendiente sin definir mientras no haya fecha final e importe total.':'Saldo restante sin definir mientras no haya fecha final e importe total.'}</div>
+    <div style={{fontSize:10,color:'#778078',marginTop:7}}>{finiteTerm?`${paidInstallments} de ${totalInstallments} ${income?'cobros · importe por cobro':'cuotas · importe por cuota'} ${formatEUR(debt.importe)}${alreadyPaid?` · ${formatEUR(alreadyPaid)} ${income?'cobrados':'pagados'} antes`:''}${plan?.exceso?` · ${formatEUR(plan.exceso)} por encima del total`:''}`:income?'Saldo pendiente sin definir mientras no haya fecha final e importe total.':'Saldo restante sin definir mientras no haya fecha final e importe total.'}</div>
   </div>;
 }
 
@@ -418,7 +409,15 @@ function Dashboard({data,update,show,remove,deleted,undo}:{data:DatosUsuario;upd
   const income=analytics.filter(m=>m.tipo==='ingreso').reduce((n,m)=>n+m.importe,0),expenses=analytics.filter(m=>m.tipo==='gasto').reduce((n,m)=>n+m.importe,0);
   const byCategory=useMemo(()=>{const sums=new Map<string,number>();analytics.filter(m=>m.tipo==='gasto').forEach(m=>sums.set(m.categoriaId||'sin-categoria',(sums.get(m.categoriaId||'sin-categoria')||0)+m.importe));return [...sums.entries()].sort((a,b)=>b[1]-a[1]);},[analytics]);
   const incomesByCategory=useMemo(()=>{const sums=new Map<string,number>();analytics.filter(m=>m.tipo==='ingreso').forEach(m=>sums.set(m.categoriaId||'sin-categoria',(sums.get(m.categoriaId||'sin-categoria')||0)+m.importe));return [...sums.entries()].sort((a,b)=>b[1]-a[1]);},[analytics]);
-  const save=(m:Movimiento)=>{update(d=>({...d,movimientos:[m,...d.movimientos.filter(x=>x.id!==m.id)]}));setModal(false);show('Movimiento guardado.');};
+  const save=(m:Movimiento)=>{
+    const rule=data.reglas.find(r=>r.id===m.reglaId&&r.cuotaFija);
+    if(rule){
+      // Nunca se paga más que el total: los automáticos se ajustan solos, los editados a mano no.
+      const others=data.movimientos.filter(x=>x.reglaId===rule.id&&x.id!==m.id&&editadoAMano(x)).reduce((sum,x)=>sum+x.importe,0);
+      const available=redondearCentimos(rule.importeTotal!-(rule.yaPagado??0)-others);
+      if(m.importe>available){alert(`Con este pago programado solo quedan ${formatEUR(Math.max(0,available))} por asignar. Escribe un importe menor o cambia el total del pago programado.`);return;}
+    }
+    update(d=>({...d,movimientos:[m,...d.movimientos.filter(x=>x.id!==m.id)]}));setModal(false);show('Movimiento guardado.');};
   const total=income+expenses;
   const categories=data.categorias;
   const pendingMatches=deleted&&deleted.fecha>=start&&deleted.fecha<=end&&(typeFilter==='todos'||deleted.tipo===typeFilter)&&(categoryFilter==='todas'||deleted.categoriaId===categoryFilter)&&(scopeFilter==='todos'||(scopeFilter==='sin-ambito'?!deleted.ambitoId:deleted.ambitoId===scopeFilter))&&(!search||(deleted.nota||'').toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')))&&(view==='todos'||deleted.tipo===view);
@@ -740,19 +739,18 @@ function ScopeEditor({scope,onClose,onSave}:{scope?:Ambito;onClose:()=>void;onSa
   const [name,setName]=useState(scope?.nombre||'');
   return <Modal title={scope?'Renombrar ámbito':'Crear ámbito'} onClose={onClose}><form onSubmit={e=>{e.preventDefault();if(name.trim())onSave({id:scope?.id||nuevoId(),nombre:name.trim(),archivado:scope?.archivado||false});}}><label className="field-label" htmlFor="scope-name">Nombre del ámbito</label><input id="scope-name" className="field" autoFocus value={name} onChange={e=>setName(e.target.value)} placeholder="Por ejemplo, Viaje de verano" required data-testid="input-scope-name"/><div style={{display:'flex',justifyContent:'flex-end',gap:9,marginTop:19}}><button type="button" className="button button-quiet" onClick={onClose} data-testid="button-cancel-scope">Cancelar</button><button className="button button-primary" type="submit" data-testid="button-save-scope">Guardar</button></div></form></Modal>;
 }
-function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Categoria[];onClose:()=>void;onSave:(r:Regla)=>void}){
+const importeTexto=(n:number|undefined)=>n===undefined?'':String(n).replace('.',',');
+const fechaLarga=(f:string)=>new Intl.DateTimeFormat('es-ES',{day:'numeric',month:'long',year:'numeric'}).format(new Date(`${f}T12:00:00`));
+function RuleEditor({rule,movements,categories,onClose,onSave}:{rule?:Regla;movements:Movimiento[];categories:Categoria[];onClose:()=>void;onSave:(r:Regla)=>void}){
   const [type,setType]=useState<Tipo>(rule?.tipo||'gasto');
-  const [amount,setAmount]=useState(rule?String(rule.importe).replace('.',','):'');
-  const [totalAmount,setTotalAmount]=useState(()=>{
-    if(!rule?.fechaFin)return '';
-    if(rule.importeTotal!==undefined)return String(rule.importeTotal).replace('.',',');
-    const count=fechasProgramadas(rule,rule.fechaFin).length;
-    return count?String(redondearCentimos(rule.importe*count)).replace('.',','):'';
-  });
+  const [amount,setAmount]=useState(importeTexto(rule?.importe));
+  const [totalAmount,setTotalAmount]=useState(importeTexto(rule?.importeTotal));
+  const [alreadyPaid,setAlreadyPaid]=useState(importeTexto(rule?.yaPagado||undefined));
   const [category,setCategory]=useState(rule?.categoriaId||'');
   const [frequency,setFrequency]=useState<Regla['frecuencia']>(rule?.frecuencia||'mensual');
   const [start,setStart]=useState(rule?.fechaInicio||hoyISO());
-  const [end,setEnd]=useState(rule?.fechaFin||'');
+  // La fecha final calculada no se arrastra como fecha escrita al quitar el total.
+  const [end,setEnd]=useState(rule&&!rule.cuotaFija?rule.fechaFin||'':'');
   const [day,setDay]=useState(()=>{
     if(!rule)return String(new Date().getDate());
     const effective=diaEfectivo(rule);
@@ -761,26 +759,38 @@ function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Cat
   const [note,setNote]=useState(rule?.nota||'');
   const [description,setDescription]=useState(rule?.descripcion||'');
   const [active,setActive]=useState(rule?.activa??true);
-  const installmentCount=end&&start<=end
-    ?fechasProgramadas({frecuencia:frequency,fechaInicio:start,fechaFin:end,diaEjecucion:Number(day)},end).length
-    :0;
+  const hasTotal=Boolean(totalAmount.trim());
+  // Deuda guardada antes de la cuota fija: mientras no se toquen importes ni plazo, queda como está.
+  const untouched=Boolean(rule&&!rule.cuotaFija&&amount===importeTexto(rule.importe)&&totalAmount===importeTexto(rule.importeTotal)&&!alreadyPaid.trim()&&end===(rule.fechaFin||'')&&start===rule.fechaInicio&&frequency===rule.frecuencia&&diaEfectivo({frecuencia:frequency,fechaInicio:start,diaEjecucion:Number(day)})===diaEfectivo(rule));
+  const fixed=hasTotal&&!untouched;
   const totalValue=safeAmount(totalAmount)?moneyInput(totalAmount):0;
-  const sameSchedule=Boolean(rule&&rule.fechaFin&&end===rule.fechaFin&&start===rule.fechaInicio&&frequency===rule.frecuencia&&diaEfectivo({frecuencia:frequency,fechaInicio:start,diaEjecucion:Number(day)})===diaEfectivo(rule)&&totalValue===totalEfectivo(rule));
-  // Si no se ha tocado el plazo ni el total, se respeta la cuota ya guardada (reglas antiguas redondeadas al más cercano).
-  const calculatedInstallment=installmentCount&&totalValue
-    ?(sameSchedule&&rule?rule.importe:cuotaHaciaAbajo(totalValue,installmentCount))
-    :0;
+  const amountValue=safeAmount(amount)?moneyInput(amount):0;
+  const paidValid=!alreadyPaid.trim()||/^\d+([,.]\d{1,2})?$/.test(alreadyPaid.trim());
+  const paidValue=paidValid&&alreadyPaid.trim()?moneyInput(alreadyPaid):0;
+  const pending=redondearCentimos(totalValue-paidValue);
+  const tooLong=fixed&&amountValue>0&&pending/amountValue>LIMITE_PAGOS;
+  // Al guardar solo se conservan los movimientos editados a mano; el resto se vuelve a crear.
+  const plan=fixed&&totalValue&&amountValue&&paidValid&&pending>0&&!tooLong&&start
+    ?planificarPagos({id:rule?.id||'',tipo:type,importe:amountValue,importeTotal:totalValue,yaPagado:paidValue,cuotaFija:true,frecuencia:frequency,fechaInicio:start,diaEjecucion:Number(day),omitidas:rule?.omitidas,activa:true},rule?movements.filter(m=>m.reglaId===rule.id&&editadoAMano(m)):[])
+    :undefined;
+  const endShown=fixed?plan?.fin||'':end;
+  const last=plan?.pagos.at(-1);
   const submit=(e:FormEvent)=>{
     e.preventDefault();
-    if(end&&end<start){alert('La fecha final no puede ser anterior a la inicial.');return;}
-    if(end&&!installmentCount){alert('No hay cuotas programadas entre esas fechas. Revisa la frecuencia y el día de ejecución.');return;}
-    if(end&&!safeAmount(totalAmount)){alert('Escribe un importe total mayor que cero y con hasta dos decimales.');return;}
-    if(end&&Math.round(totalValue*100)<installmentCount){alert('El importe total no alcanza para cubrir al menos un céntimo por cuota.');return;}
-    if(!end&&!safeAmount(amount)){alert('El importe debe ser mayor que cero y tener hasta dos decimales.');return;}
+    if(!start){alert('Elige la fecha inicial.');return;}
+    if(!untouched){
+      if(!safeAmount(amount)){alert('El importe por pago debe ser mayor que cero y tener hasta dos decimales.');return;}
+      if(hasTotal){
+        if(!safeAmount(totalAmount)){alert('Escribe un importe total mayor que cero y con hasta dos decimales.');return;}
+        if(!paidValid){alert('«Ya pagado» debe ser un importe con hasta dos decimales.');return;}
+        if(pending<=0){alert('Lo ya pagado cubre todo el importe total: no queda nada que programar.');return;}
+        if(tooLong||!plan?.fin){alert(`Harían falta más de ${LIMITE_PAGOS} pagos. Revisa el importe por pago.`);return;}
+        if(plan.exceso){alert('Los movimientos que editaste a mano ya superan el importe pendiente. Revisa el total.');return;}
+      }else if(end&&end<start){alert('La fecha final no puede ser anterior a la inicial.');return;}
+      else if(end&&!fechasProgramadas({frecuencia:frequency,fechaInicio:start,fechaFin:end,diaEjecucion:Number(day)},end).length){alert('No hay pagos programados entre esas fechas. Revisa la frecuencia y el día de ejecución.');return;}
+    }
     if(type==='gasto'&&!category){alert('Un gasto recurrente necesita categoría.');return;}
-    const installmentAmount=end?calculatedInstallment:moneyInput(amount);
-    if(!safeAmount(installmentAmount.toFixed(2))){alert('El importe calculado por cuota debe ser mayor que cero.');return;}
-    onSave({id:rule?.id||nuevoId(),tipo:type,importe:installmentAmount,importeTotal:end?totalValue:undefined,categoriaId:category||undefined,frecuencia:frequency,fechaInicio:start,fechaFin:end||undefined,diaEjecucion:Number(day),nota:note.trim()||undefined,descripcion:description.trim()||undefined,activa:active});
+    onSave({id:rule?.id||nuevoId(),tipo:type,importe:untouched&&rule?rule.importe:amountValue,importeTotal:untouched?rule?.importeTotal:hasTotal?totalValue:undefined,cuotaFija:untouched?undefined:hasTotal||undefined,yaPagado:fixed&&paidValue?paidValue:undefined,categoriaId:category||undefined,frecuencia:frequency,fechaInicio:start,fechaFin:endShown||undefined,diaEjecucion:Number(day),nota:note.trim()||undefined,descripcion:description.trim()||undefined,activa:active});
   };
   return <Modal title={rule?'Editar pago programado':'Nuevo pago programado'} subtitle="Si editas un pago con movimientos asociados, pediremos confirmación antes de recalcularlos." onClose={onClose}>
     <form onSubmit={submit}>
@@ -790,14 +800,16 @@ function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Cat
         <label><span className="field-label">Día de ejecución {frequency==='semanal'?'· lunes 1 — domingo 7':''}</span><input className="field" type="number" min="1" max={frequency==='semanal'?7:31} value={day} onChange={e=>setDay(e.target.value)} data-testid="input-rule-day"/></label>
       </div>
       <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:11,marginTop:12}}>
-        <label><span className="field-label">Fecha inicial</span><input className="field" type="date" value={start} onChange={e=>setStart(e.target.value)} data-testid="input-rule-start"/></label>
-        <label><span className="field-label">Fecha final · opcional</span><input className="field" type="date" value={end} onChange={e=>setEnd(e.target.value)} data-testid="input-rule-end"/></label>
+        <label><span className="field-label">{hasTotal?'Fecha del próximo pago':'Fecha inicial'}</span><input className="field" type="date" value={start} onChange={e=>setStart(e.target.value)} data-testid="input-rule-start"/></label>
+        <label><span className="field-label">{hasTotal?'Fecha final · calculada':'Fecha final · opcional'}</span><input className="field" type="date" value={endShown} onChange={e=>setEnd(e.target.value)} readOnly={hasTotal} style={{background:hasTotal?'#f3f1eb':undefined}} data-testid="input-rule-end"/></label>
       </div>
-      {end?<div style={{fontSize:11,color:'#718074',marginTop:8}}>{installmentCount} {installmentCount===1?'cuota programada':'cuotas programadas'} en el periodo.</div>:null}
       <div style={{display:'flex',gap:8,marginTop:15,marginBottom:12}}>{(['gasto','ingreso'] as Tipo[]).map(t=><button type="button" key={t} className={`chip ${type===t?'chip-active':''}`} onClick={()=>setType(t)} data-testid={`rule-type-${t}`}>{t==='gasto'?'Gasto':'Ingreso'}</button>)}</div>
-      {end&&<label className="field-label" htmlFor="debt-total-amount">Importe total en EUR<input id="debt-total-amount" className="field" inputMode="decimal" value={totalAmount} onChange={e=>setTotalAmount(e.target.value)} placeholder="0,00" data-testid="input-debt-total-amount" style={{marginTop:7}}/></label>}
-      <label className="field-label" style={{marginTop:end?13:0}} htmlFor="rule-amount">Importe en EUR<input id="rule-amount" className="field" inputMode="decimal" value={end?(calculatedInstallment?calculatedInstallment.toFixed(2).replace('.',','):''):amount} onChange={e=>!end&&setAmount(e.target.value)} readOnly={Boolean(end)} placeholder="0,00" data-testid="input-rule-amount" style={{marginTop:7,background:end?'#f3f1eb':undefined}}/></label>
-      {end&&installmentCount>1&&calculatedInstallment>0&&redondearCentimos(totalValue-calculatedInstallment*(installmentCount-1))!==calculatedInstallment&&<p style={{fontSize:10,color:'#778078',margin:'6px 0 0'}}>La última cuota se ajustará por redondeo para alcanzar el importe total.</p>}
+      <label className="field-label" htmlFor="rule-amount">Importe por pago en EUR<input id="rule-amount" className="field" inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0,00" data-testid="input-rule-amount" style={{marginTop:7}}/></label>
+      <div style={{display:'grid',gridTemplateColumns:hasTotal?'1fr 1fr':'1fr',gap:11,marginTop:12}}>
+        <label className="field-label" htmlFor="debt-total-amount">Importe total · opcional<input id="debt-total-amount" className="field" inputMode="decimal" value={totalAmount} onChange={e=>setTotalAmount(e.target.value)} placeholder="Sin total" data-testid="input-debt-total-amount" style={{marginTop:7}}/></label>
+        {hasTotal&&<label className="field-label" htmlFor="debt-already-paid">{type==='ingreso'?'Ya cobrado':'Ya pagado'} · opcional<input id="debt-already-paid" className="field" inputMode="decimal" value={alreadyPaid} onChange={e=>setAlreadyPaid(e.target.value)} placeholder="0,00" data-testid="input-debt-already-paid" style={{marginTop:7}}/></label>}
+      </div>
+      {plan?.fin&&last&&<p style={{fontSize:12,color:'#4f6b59',margin:'8px 0 0'}} data-testid="text-rule-plan">{plan.pagos.length} {plan.pagos.length===1?'pago':'pagos'} · terminas el {fechaLarga(plan.fin)}{last.importe<amountValue?` · el último es de ${formatEUR(last.importe)}`:''}</p>}
       <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:11,marginTop:12}}>
         <label><span className="field-label">Categoría {type==='gasto'?'· obligatoria':'· opcional'}</span><select className="field" value={category} onChange={e=>setCategory(e.target.value)} data-testid="select-rule-category"><option value="">Sin categoría</option>{categories.filter(c=>c.tipo==='ambos'||c.tipo===type).map(c=><option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
         <label><span className="field-label">Nota opcional</span><input className="field" value={note} onChange={e=>setNote(e.target.value)} data-testid="input-rule-note"/></label>
