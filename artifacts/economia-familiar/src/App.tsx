@@ -767,7 +767,7 @@ function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Cat
     if(end&&end<start){alert('La fecha final no puede ser anterior a la inicial.');return;}
     if(end&&!installmentCount){alert('No hay cuotas programadas entre esas fechas. Revisa la frecuencia y el día de ejecución.');return;}
     if(end&&!safeAmount(totalAmount)){alert('Escribe un importe total mayor que cero y con hasta dos decimales.');return;}
-    if(end&&totalValue<installmentCount/100){alert('El importe total no alcanza para cubrir al menos un céntimo por cuota.');return;}
+    if(end&&Math.round(totalValue*100)<installmentCount){alert('El importe total no alcanza para cubrir al menos un céntimo por cuota.');return;}
     if(!end&&!safeAmount(amount)){alert('El importe debe ser mayor que cero y tener hasta dos decimales.');return;}
     if(type==='gasto'&&!category){alert('Un gasto recurrente necesita categoría.');return;}
     const installmentAmount=end?calculatedInstallment:moneyInput(amount);
