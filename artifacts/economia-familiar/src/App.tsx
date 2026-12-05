@@ -274,6 +274,21 @@ function Dashboard({data,update,show,remove,deleted,undo}:{data:DatosUsuario;upd
     if(p==='año'){setStart(`${now.getFullYear()}-01-01`);setEnd(`${now.getFullYear()}-12-31`);}
     if(p==='semana'){const d=new Date(now);const day=(d.getDay()+6)%7;d.setDate(d.getDate()-day);setStart(dateKey(d));const last=new Date(d);last.setDate(last.getDate()+6);setEnd(dateKey(last));}
   };
+  const shiftPeriod=(step:-1|1)=>{
+    const from=new Date(`${start}T12:00:00`),to=new Date(`${end}T12:00:00`);
+    if(Number.isNaN(from.getTime())||Number.isNaN(to.getTime()))return;
+    const y=from.getFullYear(),m=from.getMonth();
+    if(period==='mes'){setStart(dateKey(new Date(y,m+step,1)));setEnd(dateKey(new Date(y,m+step+1,0)));return;}
+    if(period==='año'){setStart(`${y+step}-01-01`);setEnd(`${y+step}-12-31`);return;}
+    const days=period==='semana'?7:Math.round((to.getTime()-from.getTime())/86400000)+1;
+    if(days<1)return;
+    from.setDate(from.getDate()+step*days);to.setDate(to.getDate()+step*days);
+    setStart(dateKey(from));setEnd(dateKey(to));
+  };
+  const periodLabel=!start||!end?'Elige las fechas'
+    :period==='mes'?`${MONTHS[Number(start.slice(5,7))-1]} ${start.slice(0,4)}`
+    :period==='año'?start.slice(0,4)
+    :`${formatoFecha(start)} — ${formatoFecha(end)}`;
   const filtered=useMemo(()=>data.movimientos.filter(m=>
     m.fecha>=start&&m.fecha<=end&&
     (typeFilter==='todos'||m.tipo===typeFilter)&&
@@ -293,7 +308,7 @@ function Dashboard({data,update,show,remove,deleted,undo}:{data:DatosUsuario;upd
   const list=[...filtered,...(pendingMatches&&deleted?[deleted]:[])].sort((a,b)=>b.fecha.localeCompare(a.fecha)||b.createdAt.localeCompare(a.createdAt));
   return <div className="page-enter">
     <div style={{display:'flex',alignItems:'flex-end',justifyContent:'space-between',gap:14,flexWrap:'wrap',marginBottom:22}}>
-      <div><div className="eyebrow">EL PANORAMA DE CASA</div><h1 className="display" style={{fontSize:'clamp(31px,5vw,42px)',margin:'4px 0 0'}}>Movimientos</h1><p style={{fontSize:13,color:'#737c73',margin:'5px 0 0',textTransform:'capitalize'}}>{MONTHS[new Date(`${start}T12:00:00`).getMonth()]} {start.slice(0,4)}{period==='rango'?` · ${formatoFecha(start)} — ${formatoFecha(end)}`:''}</p></div>
+      <div><div className="eyebrow">EL PANORAMA DE CASA</div><h1 className="display" style={{fontSize:'clamp(31px,5vw,42px)',margin:'4px 0 0'}}>Movimientos</h1><div style={{display:'flex',alignItems:'center',gap:6,marginTop:5}}><button className="button button-quiet" onClick={()=>shiftPeriod(-1)} aria-label="Periodo anterior" title="Periodo anterior" data-testid="button-period-prev" style={{minHeight:34,padding:'0 8px'}}><ChevronLeft size={17}/></button><span data-testid="text-period" aria-live="polite" style={{fontSize:13,color:'#737c73',minWidth:120,textAlign:'center'}}>{periodLabel.charAt(0).toUpperCase()+periodLabel.slice(1)}</span><button className="button button-quiet" onClick={()=>shiftPeriod(1)} aria-label="Periodo siguiente" title="Periodo siguiente" data-testid="button-period-next" style={{minHeight:34,padding:'0 8px'}}><ChevronRight size={17}/></button></div></div>
       <button className="button button-primary" onClick={()=>setModal(null)} data-testid="button-add-movement"><Plus size={17}/> Añadir movimiento</button>
     </div>
     <section className="surface" style={{padding:'clamp(16px,3vw,25px)',marginBottom:16}}>
