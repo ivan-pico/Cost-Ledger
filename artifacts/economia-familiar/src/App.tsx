@@ -50,7 +50,7 @@ function generarPendientes(data:DatosUsuario,hasta=hoyISO()):DatosUsuario{
         ?redondearCentimos(rule.importeTotal!-rule.importe*(allInstallments.length-1))
         :rule.importe;
       const nowIso=new Date().toISOString();
-      out.movimientos.push({id:`${rule.id}-${day}`,tipo:rule.tipo,importe:Math.max(0.01,amount),fecha:day,categoriaId:rule.categoriaId,nota:rule.nota,origen:'recurrente',reglaId:rule.id,createdAt:nowIso,updatedAt:nowIso});
+      out.movimientos.push({id:`${rule.id}-${day}`,tipo:rule.tipo,importe:Math.max(0.01,amount),fecha:day,categoriaId:rule.categoriaId,nota:rule.nota||rule.descripcion,origen:'recurrente',reglaId:rule.id,createdAt:nowIso,updatedAt:nowIso});
     }
   }
   return out;
@@ -194,14 +194,14 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
   return <div className="page-enter" style={{maxWidth:850,margin:'0 auto'}}>
     <section className="surface" style={{padding:'clamp(18px,4vw,26px)'}}>
       <PanelHeading eyebrow="GASTOS E INGRESOS PERIÓDICOS" title="Pagos programados" subtitle="Administra deudas, cuotas e ingresos periódicos que quieres registrar automáticamente." action={<button className="button button-primary" onClick={()=>setDebtEdit(null)} data-testid="button-add-debt"><Plus size={16}/> Añadir pago</button>}/>
-      {!data.reglas.length?<EmptyState title="Todavía no hay pagos programados" text="Añade un pago o ingreso periódico para que se anote cuando corresponda."/>:<div style={{display:'grid',gap:10,marginTop:18}}>{data.reglas.map(debt=>{const category=data.categorias.find(x=>x.id===debt.categoriaId);return <article key={debt.id} data-testid={`debt-row-${debt.id}`} style={{padding:15,border:'1px solid #e8e3d9',borderRadius:15,background:'#fffdf8'}}>
+      {!data.reglas.length?<EmptyState title="Todavía no hay pagos programados" text="Añade un pago o ingreso periódico para que se anote cuando corresponda."/>:<div style={{display:'grid',gap:10,marginTop:18}}>{data.reglas.map(debt=>{const category=data.categorias.find(x=>x.id===debt.categoriaId);const detail=`${category?.nombre||(debt.tipo==='ingreso'?'Ingreso':'Gasto')} · ${formatEUR(debt.importe)} / ${debt.frecuencia}`;const title=debt.descripcion||debt.nota||detail;const label=debt.descripcion?` «${debt.descripcion}»`:'';return <article key={debt.id} data-testid={`debt-row-${debt.id}`} style={{padding:15,border:'1px solid #e8e3d9',borderRadius:15,background:'#fffdf8'}}>
         <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
           <div style={{width:39,height:39,borderRadius:13,display:'grid',placeItems:'center',background:debt.tipo==='ingreso'?'#e4eee5':'#f5e9e0',color:debt.tipo==='ingreso'?'#387058':'#ae644a'}}>{debt.tipo==='ingreso'?<ArrowDownLeft size={18}/>:<CreditCard size={18}/>}</div>
-          <div style={{flex:1,minWidth:160}}><strong>{category?.nombre||(debt.tipo==='ingreso'?'Ingreso':'Gasto')} · {formatEUR(debt.importe)} / {debt.frecuencia}</strong><div style={{fontSize:11,color:'#778078',marginTop:4}}>{debt.frecuencia} desde {formatoFecha(debt.fechaInicio)}{debt.fechaFin?` · hasta ${formatoFecha(debt.fechaFin)}`:' · sin fecha final'}</div></div>
+          <div style={{flex:1,minWidth:160,overflowWrap:'anywhere'}}><strong>{title}</strong>{title!==detail&&<div style={{fontSize:12,color:'#626e65',marginTop:3}}>{detail}</div>}<div style={{fontSize:11,color:'#778078',marginTop:4}}>{debt.frecuencia} desde {formatoFecha(debt.fechaInicio)}{debt.fechaFin?` · hasta ${formatoFecha(debt.fechaFin)}`:' · sin fecha final'}</div></div>
           <span style={{fontSize:10,fontWeight:700,color:debt.activa?'#3d7659':'#87877b',background:debt.activa?'#e8f0e8':'#efede7',padding:'6px 8px',borderRadius:8}}>{debt.activa?'ACTIVA':'PAUSADA'}</span>
-          <button className="button button-quiet" onClick={()=>toggleDebt(debt.id)} data-testid={`button-toggle-debt-${debt.id}`} style={{minHeight:36,padding:'0 9px',fontSize:11}}>{debt.activa?'Pausar':'Activar'}</button>
-          <button className="button button-quiet" onClick={()=>setDebtEdit(debt)} data-testid={`button-edit-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px'}}><Pencil size={14}/></button>
-          <button className="button button-quiet" aria-label="Eliminar pago programado" onClick={()=>{if(confirm('¿Eliminar este pago periódico? Los movimientos ya generados se conservarán.'))deleteDebt(debt.id);}} data-testid={`button-delete-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px',color:'#a75549'}}><Trash2 size={14}/></button>
+          <button className="button button-quiet" aria-label={`${debt.activa?'Pausar':'Activar'} pago programado${label}`} onClick={()=>toggleDebt(debt.id)} data-testid={`button-toggle-debt-${debt.id}`} style={{minHeight:36,padding:'0 9px',fontSize:11}}>{debt.activa?'Pausar':'Activar'}</button>
+          <button className="button button-quiet" aria-label={`Editar pago programado${label}`} onClick={()=>setDebtEdit(debt)} data-testid={`button-edit-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px'}}><Pencil size={14}/></button>
+          <button className="button button-quiet" aria-label={`Eliminar pago programado${label}`} onClick={()=>{if(confirm('¿Eliminar este pago periódico? Los movimientos ya generados se conservarán.'))deleteDebt(debt.id);}} data-testid={`button-delete-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px',color:'#a75549'}}><Trash2 size={14}/></button>
         </div>
         <DebtProgress debt={debt} data={data}/>
       </article>})}</div>}
@@ -759,6 +759,7 @@ function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Cat
     return String(rule.frecuencia==='semanal'?effective||7:effective||1);
   });
   const [note,setNote]=useState(rule?.nota||'');
+  const [description,setDescription]=useState(rule?.descripcion||'');
   const [active,setActive]=useState(rule?.activa??true);
   const installmentCount=end&&start<=end
     ?fechasProgramadas({frecuencia:frequency,fechaInicio:start,fechaFin:end,diaEjecucion:Number(day)},end).length
@@ -779,10 +780,11 @@ function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Cat
     if(type==='gasto'&&!category){alert('Un gasto recurrente necesita categoría.');return;}
     const installmentAmount=end?calculatedInstallment:moneyInput(amount);
     if(!safeAmount(installmentAmount.toFixed(2))){alert('El importe calculado por cuota debe ser mayor que cero.');return;}
-    onSave({id:rule?.id||nuevoId(),tipo:type,importe:installmentAmount,importeTotal:end?totalValue:undefined,categoriaId:category||undefined,frecuencia:frequency,fechaInicio:start,fechaFin:end||undefined,diaEjecucion:Number(day),nota:note.trim()||undefined,activa:active});
+    onSave({id:rule?.id||nuevoId(),tipo:type,importe:installmentAmount,importeTotal:end?totalValue:undefined,categoriaId:category||undefined,frecuencia:frequency,fechaInicio:start,fechaFin:end||undefined,diaEjecucion:Number(day),nota:note.trim()||undefined,descripcion:description.trim()||undefined,activa:active});
   };
   return <Modal title={rule?'Editar pago programado':'Nuevo pago programado'} subtitle="Si editas un pago con movimientos asociados, pediremos confirmación antes de recalcularlos." onClose={onClose}>
     <form onSubmit={submit}>
+      <label className="field-label" htmlFor="rule-description" style={{display:'block',marginBottom:12}}>Descripción · recomendada<input id="rule-description" className="field" value={description} maxLength={80} onChange={e=>setDescription(e.target.value)} placeholder="Préstamo del coche, hipoteca, Netflix…" data-testid="input-rule-description" style={{marginTop:7}}/></label>
       <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:11}}>
         <label><span className="field-label">Frecuencia</span><select className="field" value={frequency} onChange={e=>{const value=e.target.value as Regla['frecuencia'];setFrequency(value);if(value==='semanal')setDay(String((new Date().getDay()+6)%7+1));}} data-testid="select-rule-frequency"><option value="diaria">Diaria</option><option value="semanal">Semanal</option><option value="mensual">Mensual</option><option value="anual">Anual</option></select></label>
         <label><span className="field-label">Día de ejecución {frequency==='semanal'?'· lunes 1 — domingo 7':''}</span><input className="field" type="number" min="1" max={frequency==='semanal'?7:31} value={day} onChange={e=>setDay(e.target.value)} data-testid="input-rule-day"/></label>
