@@ -538,7 +538,7 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
     </section>
       <section className="surface" style={{padding:22}}>
         <PanelHeading eyebrow="TRAE TUS APUNTES" title="Importar movimientos" subtitle="Añade movimientos desde un CSV (separado por ;) o un Excel XLSX. No se sustituye ni se borra nada."/>
-        <label className="field-label" style={{marginTop:18}} htmlFor="movements-file">Archivo CSV o XLSX</label><input key={movInput} className="field" id="movements-file" type="file" accept=".csv,.xlsx" onChange={e=>readMovements(e.target.files?.[0])} data-testid="input-movements-file"/>
+        <label className="field-label" style={{marginTop:18}} htmlFor="movements-file">Archivo CSV o XLSX</label><input key={movInput} className="field" id="movements-file" type="file" accept=".csv,.xlsx,text/csv,text/comma-separated-values,application/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={e=>readMovements(e.target.files?.[0])} data-testid="input-movements-file"/>
         <p style={{fontSize:11,color:'#7a8278',lineHeight:1.5}}>Columnas necesarias: fecha, tipo, importe y categoria. Opcionales: moneda (EUR), nota, origen y ambito. Las categorías y ámbitos que no existan se crearán.</p>
         {movBusy&&<div role="status" style={{fontSize:12}}>Leyendo archivo…</div>}
         {movImport&&<div data-testid="preview-import-movements" style={{marginTop:13}}>
