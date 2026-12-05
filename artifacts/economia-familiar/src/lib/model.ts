@@ -9,7 +9,7 @@ export interface Ambito { id: string; nombre: string; archivado: boolean }
 export interface Regla {
   id: string; tipo: Tipo; importe: number; importeTotal?: number; categoriaId?: string;
   frecuencia: 'diaria' | 'semanal' | 'mensual' | 'anual'; fechaInicio: string; fechaFin?: string;
-  diaEjecucion?: number; nota?: string; activa: boolean;
+  diaEjecucion?: number; nota?: string; descripcion?: string; activa: boolean;
   omitidas?: string[]; // fechas (YYYY-MM-DD) cuyo movimiento el usuario borró: no se vuelven a generar
 }
 export interface VersionLocal { id: string; fecha: string; size: number; payload: string }
