@@ -108,7 +108,7 @@ function AuthorFooter({withNav}:{withNav:boolean}){
 }
 
 function Navigation({path,alias,logout}:{path:string;alias:string;logout:()=>void}){
-  const links=[{to:'/registro',label:'Anotar',icon:Plus},{to:'/dashboard',label:'Movimientos',icon:BarChart3},{to:'/deudas',label:'Deudas',icon:CreditCard},{to:'/configuracion',label:'Ajustes',icon:Settings2}];
+  const links=[{to:'/registro',label:'Anotar',icon:Plus},{to:'/dashboard',label:'Movimientos',icon:BarChart3},{to:'/deudas',label:'Pagos programados',short:'Pagos',icon:CreditCard},{to:'/configuracion',label:'Ajustes',icon:Settings2}];
   return <>
     <header style={{height:68,borderBottom:'1px solid hsl(var(--border))',background:'#f8f5ee',display:'flex',alignItems:'center',position:'sticky',top:0,zIndex:20}}>
       <div style={{width:'100%',maxWidth:1160,padding:'0 26px',margin:'0 auto',display:'flex',alignItems:'center',justifyContent:'space-between'}}>
@@ -126,7 +126,7 @@ function Navigation({path,alias,logout}:{path:string;alias:string;logout:()=>voi
       </div>
     </header>
     <nav className="mobile-nav" aria-label="Navegación principal móvil" style={{position:'fixed',zIndex:25,bottom:0,left:0,right:0,justifyContent:'space-around',padding:'9px 10px max(12px, env(safe-area-inset-bottom))',background:'#f8f5eef2',borderTop:'1px solid hsl(var(--border))',backdropFilter:'blur(14px)'}}>
-      {links.map(l=><Link key={l.to} href={l.to} data-testid={`mobile-nav-${l.to.slice(1)}`} className={path===l.to?'nav-active':''} style={{display:'flex',flex:'1 1 0',minWidth:0,flexDirection:'column',alignItems:'center',gap:3,padding:'8px 4px',borderRadius:12,fontSize:9,fontWeight:700,whiteSpace:'nowrap',color:'#69756d'}}><l.icon size={19}/>{l.label}</Link>)}
+      {links.map(l=><Link key={l.to} href={l.to} data-testid={`mobile-nav-${l.to.slice(1)}`} className={path===l.to?'nav-active':''} style={{display:'flex',flex:'1 1 0',minWidth:0,flexDirection:'column',alignItems:'center',gap:3,padding:'8px 4px',borderRadius:12,fontSize:9,fontWeight:700,whiteSpace:'nowrap',color:'#69756d'}}><l.icon size={19}/>{'short' in l?l.short:l.label}</Link>)}
       <button onClick={logout} aria-label="Cerrar sesión" data-testid="button-logout-mobile" style={{flex:'0 0 auto',border:0,background:'transparent',display:'flex',flexDirection:'column',alignItems:'center',gap:3,padding:'8px 8px',color:'#69756d',fontSize:9}}><LogOut size={19}/>Salir</button>
     </nav>
   </>;
@@ -169,7 +169,7 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
       const kept=editedMovements.length
         ?` Los ${editedMovements.length} movimiento${editedMovements.length===1?'':'s'} que editaste a mano se conservarán tal cual y su fecha no se volverá a generar.`
         :'';
-      const message=`Esta deuda tiene ${linkedMovements.length} movimiento${linkedMovements.length===1?'':'s'} automático${linkedMovements.length===1?'':'s'} registrado${linkedMovements.length===1?'':'s'}. Si continúas, se eliminarán ${count} y se volverán a crear con las nuevas fechas e importes.${kept}${amountChange} Los demás movimientos se conservarán. ¿Quieres continuar?`;
+      const message=`Este pago tiene ${linkedMovements.length} movimiento${linkedMovements.length===1?'':'s'} automático${linkedMovements.length===1?'':'s'} registrado${linkedMovements.length===1?'':'s'}. Si continúas, se eliminarán ${count} y se volverán a crear con las nuevas fechas e importes.${kept}${amountChange} Los demás movimientos se conservarán. ¿Quieres continuar?`;
       if(!window.confirm(message))return;
     }
     update(d=>{
@@ -187,21 +187,21 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
       return {...regenerated,reglas,movimientos:regenerated.movimientos.filter((m,i)=>i<base||!editedIds.has(m.id))};
     });
     setDebtEdit(false);
-    show(replacesMovements?'Deuda guardada. Sus movimientos se recalcularon con las nuevas fechas e importes.':'Pago periódico guardado. Se generarán sus movimientos pendientes.');
+    show(replacesMovements?'Pago programado guardado. Sus movimientos se recalcularon con las nuevas fechas e importes.':'Pago periódico guardado. Se generarán sus movimientos pendientes.');
   };
   const toggleDebt=(id:string)=>update(d=>({...d,reglas:d.reglas.map(r=>r.id===id?{...r,activa:!r.activa}:r)}));
   const deleteDebt=(id:string)=>update(d=>({...d,reglas:d.reglas.filter(r=>r.id!==id)}));
   return <div className="page-enter" style={{maxWidth:850,margin:'0 auto'}}>
     <section className="surface" style={{padding:'clamp(18px,4vw,26px)'}}>
-      <PanelHeading eyebrow="PAGOS Y MOVIMIENTOS PERIÓDICOS" title="Deudas" subtitle="Administra pagos periódicos y otros movimientos que quieres registrar automáticamente." action={<button className="button button-primary" onClick={()=>setDebtEdit(null)} data-testid="button-add-debt"><Plus size={16}/> Añadir deuda</button>}/>
-      {!data.reglas.length?<EmptyState title="Todavía no hay deudas" text="Añade un pago o ingreso periódico para que se anote cuando corresponda."/>:<div style={{display:'grid',gap:10,marginTop:18}}>{data.reglas.map(debt=>{const category=data.categorias.find(x=>x.id===debt.categoriaId);return <article key={debt.id} data-testid={`debt-row-${debt.id}`} style={{padding:15,border:'1px solid #e8e3d9',borderRadius:15,background:'#fffdf8'}}>
+      <PanelHeading eyebrow="GASTOS E INGRESOS PERIÓDICOS" title="Pagos programados" subtitle="Administra deudas, cuotas e ingresos periódicos que quieres registrar automáticamente." action={<button className="button button-primary" onClick={()=>setDebtEdit(null)} data-testid="button-add-debt"><Plus size={16}/> Añadir pago</button>}/>
+      {!data.reglas.length?<EmptyState title="Todavía no hay pagos programados" text="Añade un pago o ingreso periódico para que se anote cuando corresponda."/>:<div style={{display:'grid',gap:10,marginTop:18}}>{data.reglas.map(debt=>{const category=data.categorias.find(x=>x.id===debt.categoriaId);return <article key={debt.id} data-testid={`debt-row-${debt.id}`} style={{padding:15,border:'1px solid #e8e3d9',borderRadius:15,background:'#fffdf8'}}>
         <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
           <div style={{width:39,height:39,borderRadius:13,display:'grid',placeItems:'center',background:debt.tipo==='ingreso'?'#e4eee5':'#f5e9e0',color:debt.tipo==='ingreso'?'#387058':'#ae644a'}}>{debt.tipo==='ingreso'?<ArrowDownLeft size={18}/>:<CreditCard size={18}/>}</div>
           <div style={{flex:1,minWidth:160}}><strong>{category?.nombre||(debt.tipo==='ingreso'?'Ingreso':'Gasto')} · {formatEUR(debt.importe)} / {debt.frecuencia}</strong><div style={{fontSize:11,color:'#778078',marginTop:4}}>{debt.frecuencia} desde {formatoFecha(debt.fechaInicio)}{debt.fechaFin?` · hasta ${formatoFecha(debt.fechaFin)}`:' · sin fecha final'}</div></div>
           <span style={{fontSize:10,fontWeight:700,color:debt.activa?'#3d7659':'#87877b',background:debt.activa?'#e8f0e8':'#efede7',padding:'6px 8px',borderRadius:8}}>{debt.activa?'ACTIVA':'PAUSADA'}</span>
           <button className="button button-quiet" onClick={()=>toggleDebt(debt.id)} data-testid={`button-toggle-debt-${debt.id}`} style={{minHeight:36,padding:'0 9px',fontSize:11}}>{debt.activa?'Pausar':'Activar'}</button>
           <button className="button button-quiet" onClick={()=>setDebtEdit(debt)} data-testid={`button-edit-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px'}}><Pencil size={14}/></button>
-          <button className="button button-quiet" aria-label="Eliminar deuda" onClick={()=>{if(confirm('¿Eliminar este pago periódico? Los movimientos ya generados se conservarán.'))deleteDebt(debt.id);}} data-testid={`button-delete-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px',color:'#a75549'}}><Trash2 size={14}/></button>
+          <button className="button button-quiet" aria-label="Eliminar pago programado" onClick={()=>{if(confirm('¿Eliminar este pago periódico? Los movimientos ya generados se conservarán.'))deleteDebt(debt.id);}} data-testid={`button-delete-debt-${debt.id}`} style={{minHeight:36,padding:'0 8px',color:'#a75549'}}><Trash2 size={14}/></button>
         </div>
         <DebtProgress debt={debt} data={data}/>
       </article>})}</div>}
@@ -227,16 +227,23 @@ function DebtProgress({debt,data}:{debt:Regla;data:DatosUsuario}){
     ?Math.floor(paidInstallments/Math.max(1,totalInstallments)*segments)
     :Math.min(paidInstallments,segments-1);
   const progress=Math.min(100,filled/segments*100);
+  const income=debt.tipo==='ingreso';
 
   return <div data-testid={`debt-progress-${debt.id}`} style={{marginTop:15,padding:13,borderRadius:12,background:'#f6f3ec'}}>
     <div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap',fontSize:11,color:'#626e65',marginBottom:8}}>
-      {finiteTerm?<><strong>Pagado {formatEUR(amountPaid)} de {formatEUR(totalAmount!)}</strong><span>Restan {formatEUR(remainingAmount!)} · {Math.max(0,totalInstallments-paidInstallments)} cuotas</span></>:<><strong>Pagado hasta ahora: {formatEUR(paidAmount)}</strong><span>{paidInstallments} cuotas · sin fecha final</span></>}
+      {finiteTerm
+        ?income
+          ?<><strong>Recibido {formatEUR(amountPaid)} de {formatEUR(totalAmount!)}</strong><span>Pendiente de recibir {formatEUR(remainingAmount!)} · {Math.max(0,totalInstallments-paidInstallments)} cobros</span></>
+          :<><strong>Pagado {formatEUR(amountPaid)} de {formatEUR(totalAmount!)}</strong><span>Restan {formatEUR(remainingAmount!)} · {Math.max(0,totalInstallments-paidInstallments)} cuotas</span></>
+        :income
+          ?<><strong>Recibido hasta ahora: {formatEUR(paidAmount)}</strong><span>{paidInstallments} cobros · sin fecha final</span></>
+          :<><strong>Pagado hasta ahora: {formatEUR(paidAmount)}</strong><span>{paidInstallments} cuotas · sin fecha final</span></>}
     </div>
-    <div role="img" aria-label={finiteTerm?`${paidInstallments} de ${totalInstallments} cuotas pagadas`:`${paidInstallments} pagos registrados, sin fecha final`} style={{position:'relative',height:9,borderRadius:8,background:'#ddd9cd',overflow:'hidden'}}>
+    <div role="img" aria-label={finiteTerm?`${paidInstallments} de ${totalInstallments} ${income?'cobros recibidos':'cuotas pagadas'}`:`${paidInstallments} ${income?'cobros registrados':'pagos registrados'}, sin fecha final`} style={{position:'relative',height:9,borderRadius:8,background:'#ddd9cd',overflow:'hidden'}}>
       <span style={{position:'absolute',inset:'0 auto 0 0',width:`${progress}%`,background:'#56856b'}}/>
       <span style={{position:'absolute',inset:0,pointerEvents:'none',backgroundImage:'linear-gradient(90deg, transparent calc(100% - 1px), rgba(255,255,255,.95) calc(100% - 1px))',backgroundSize:`${100/segments}% 100%`,backgroundRepeat:'repeat'}}/>
     </div>
-    <div style={{fontSize:10,color:'#778078',marginTop:7}}>{finiteTerm?`${paidInstallments} de ${totalInstallments} cuotas · importe por cuota ${formatEUR(debt.importe)}`:'Saldo restante sin definir mientras no haya fecha final e importe total.'}</div>
+    <div style={{fontSize:10,color:'#778078',marginTop:7}}>{finiteTerm?`${paidInstallments} de ${totalInstallments} ${income?'cobros · importe por cobro':'cuotas · importe por cuota'} ${formatEUR(debt.importe)}`:income?'Saldo pendiente sin definir mientras no haya fecha final e importe total.':'Saldo restante sin definir mientras no haya fecha final e importe total.'}</div>
   </div>;
 }
 
@@ -774,7 +781,7 @@ function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Cat
     if(!safeAmount(installmentAmount.toFixed(2))){alert('El importe calculado por cuota debe ser mayor que cero.');return;}
     onSave({id:rule?.id||nuevoId(),tipo:type,importe:installmentAmount,importeTotal:end?totalValue:undefined,categoriaId:category||undefined,frecuencia:frequency,fechaInicio:start,fechaFin:end||undefined,diaEjecucion:Number(day),nota:note.trim()||undefined,activa:active});
   };
-  return <Modal title={rule?'Editar pago periódico':'Nueva deuda o movimiento periódico'} subtitle="Si editas una deuda con movimientos asociados, pediremos confirmación antes de recalcularlos." onClose={onClose}>
+  return <Modal title={rule?'Editar pago programado':'Nuevo pago programado'} subtitle="Si editas un pago con movimientos asociados, pediremos confirmación antes de recalcularlos." onClose={onClose}>
     <form onSubmit={submit}>
       <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:11}}>
         <label><span className="field-label">Frecuencia</span><select className="field" value={frequency} onChange={e=>{const value=e.target.value as Regla['frecuencia'];setFrequency(value);if(value==='semanal')setDay(String((new Date().getDay()+6)%7+1));}} data-testid="select-rule-frequency"><option value="diaria">Diaria</option><option value="semanal">Semanal</option><option value="mensual">Mensual</option><option value="anual">Anual</option></select></label>
@@ -794,7 +801,7 @@ function RuleEditor({rule,categories,onClose,onSave}:{rule?:Regla;categories:Cat
         <label><span className="field-label">Nota opcional</span><input className="field" value={note} onChange={e=>setNote(e.target.value)} data-testid="input-rule-note"/></label>
       </div>
       <label style={{display:'flex',alignItems:'center',gap:9,fontSize:12,marginTop:13}}><input type="checkbox" checked={active} onChange={e=>setActive(e.target.checked)} data-testid="checkbox-rule-active"/> Activa</label>
-      <div style={{display:'flex',justifyContent:'flex-end',gap:9,marginTop:18}}><button type="button" className="button button-quiet" onClick={onClose} data-testid="button-cancel-rule">Cancelar</button><button type="submit" className="button button-primary" data-testid="button-save-rule">{rule?'Guardar cambios':'Añadir deuda'}</button></div>
+      <div style={{display:'flex',justifyContent:'flex-end',gap:9,marginTop:18}}><button type="button" className="button button-quiet" onClick={onClose} data-testid="button-cancel-rule">Cancelar</button><button type="submit" className="button button-primary" data-testid="button-save-rule">{rule?'Guardar cambios':'Añadir pago'}</button></div>
     </form>
   </Modal>;
 }
