@@ -2,7 +2,7 @@ export type Tipo = 'ingreso' | 'gasto';
 export type CategoriaTipo = 'gasto' | 'ingreso' | 'ambos';
 export interface Movimiento {
   id: string; tipo: Tipo; importe: number; fecha: string; categoriaId?: string; nota?: string;
-  origen: 'manual' | 'recurrente'; reglaId?: string; ambitoId?: string; createdAt: string; updatedAt: string;
+  origen: 'manual' | 'recurrente'; efectivo?: boolean; reglaId?: string; ambitoId?: string; createdAt: string; updatedAt: string;
 }
 export interface Categoria { id: string; nombre: string; icono: string; color: string; tipo: CategoriaTipo }
 export interface Ambito { id: string; nombre: string; archivado: boolean }

@@ -3,7 +3,7 @@ import { nuevoId, type Ambito, type Categoria, type DatosUsuario, type Movimient
 
 export interface FilaImportada {
   linea: number; fecha: string; tipo: Tipo; importe: number; categoria: string; nota: string;
-  origen: Movimiento['origen']; ambito: string;
+  origen: Movimiento['origen']; ambito: string; efectivo?: boolean;
 }
 export interface FilaErronea { linea: number; motivo: string }
 export interface Lectura { filas: FilaImportada[]; errores: FilaErronea[] }
@@ -79,7 +79,7 @@ export function interpretarFilas(tabla:unknown[][]):Lectura{
       :origen!=='manual'&&origen!=='recurrente'?'origen no válido'
       :tipo==='gasto'&&!texto('categoria')?'un gasto necesita categoría':'';
     if(motivo){errores.push({linea,motivo});return;}
-    filas.push({linea,fecha:fecha!,tipo:tipo as Tipo,importe:importe!,categoria:texto('categoria'),nota:texto('nota'),origen:origen as Movimiento['origen'],ambito:texto('ambito')});
+    filas.push({linea,fecha:fecha!,tipo:tipo as Tipo,importe:importe!,categoria:texto('categoria'),nota:texto('nota'),origen:origen as Movimiento['origen'],ambito:texto('ambito'),efectivo:['si','sí','true','1','x'].includes(norm(texto('efectivo')))||undefined});
   });
   return {filas,errores};
 }
@@ -127,7 +127,7 @@ export function agregarMovimientos(data:DatosUsuario,filas:FilaImportada[]):Dato
       if(!a){a={id:nuevoId(),nombre:f.ambito,archivado:false};ambitos.push(a);}
       ambitoId=a.id;
     }
-    return {id:nuevoId(),tipo:f.tipo,importe:f.importe,fecha:f.fecha,categoriaId,ambitoId,nota:f.nota||undefined,origen:f.origen,createdAt:ahora,updatedAt:ahora};
+    return {id:nuevoId(),tipo:f.tipo,importe:f.importe,fecha:f.fecha,categoriaId,ambitoId,nota:f.nota||undefined,origen:f.origen,efectivo:f.efectivo||undefined,createdAt:ahora,updatedAt:ahora};
   });
   return {...data,categorias,ambitos,movimientos:[...nuevos,...data.movimientos]};
 }
