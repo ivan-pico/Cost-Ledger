@@ -208,7 +208,8 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
     </section>
     {debtEdit!==false&&<RuleEditor rule={debtEdit||undefined} movements={data.movimientos} categories={data.categorias} onClose={()=>setDebtEdit(false)} onSave={saveDebt}/>}
     {debtDelete&&<Modal title="Eliminar pago programado" onClose={()=>setDebtDelete(null)}>
-      <p style={{fontSize:13,lineHeight:1.6,marginTop:0,overflowWrap:'anywhere'}} data-testid="text-delete-debt-summary"><strong>{deleteName}</strong> <CircleHelp size={14} style={{verticalAlign:'-2px',color:'#7a8278',cursor:'help'}} aria-label="Ayuda" tabIndex={0} data-testid="tooltip-delete-debt"><title>{'Eliminar y conservar los pagos: borra solo la programación; los movimientos ya apuntados se quedan.\nEliminar también los pagos: borra la programación y sus movimientos (se guarda antes una versión en Ajustes → Historial).\nCancelar: no cambia nada.'}</title></CircleHelp><br/>{deleteMovements.length?`Tiene ${deleteMovements.length} movimiento${deleteMovements.length===1?' apuntado, que suma':'s apuntados, que suman'} ${formatEUR(redondearCentimos(deleteMovements.reduce((sum,m)=>sum+m.importe,0)))}.`:'No tiene movimientos apuntados.'}</p>
+      <p style={{fontSize:13,lineHeight:1.6,marginTop:0,overflowWrap:'anywhere'}} data-testid="text-delete-debt-summary"><strong>{deleteName}</strong><br/>{deleteMovements.length?`Tiene ${deleteMovements.length} movimiento${deleteMovements.length===1?' apuntado, que suma':'s apuntados, que suman'} ${formatEUR(redondearCentimos(deleteMovements.reduce((sum,m)=>sum+m.importe,0)))}.`:'No tiene movimientos apuntados.'}</p>
+      {deleteMovements.length>0&&<DeleteHelp/>}
       {deleteMovements.length>0&&<div style={{padding:14,borderRadius:13,background:'#f7e9e3',fontSize:12,lineHeight:1.55,color:'#7d463b'}} data-testid="text-delete-debt-warning">Si eliminas también los pagos, se borrarán todos sus movimientos, incluidos los que editaste a mano. No hay «Deshacer», pero antes guardaremos una versión que puedes restaurar desde Ajustes → Historial. Al restaurarla, todos tus datos vuelven a ese momento.</div>}
       <div style={{display:'flex',justifyContent:'flex-end',flexWrap:'wrap',gap:8,marginTop:19}}>
         <button className="button button-quiet" title="No elimina nada." onClick={()=>setDebtDelete(null)} data-testid="button-cancel-debt-delete">Cancelar</button>
@@ -218,6 +219,19 @@ function Debts({data,update,show}:{data:DatosUsuario;update:(fn:(d:DatosUsuario)
         </>:<button className="button button-danger" onClick={()=>deleteDebt(debtDelete.id)} data-testid="button-confirm-debt-delete">Eliminar</button>}
       </div>
     </Modal>}
+  </div>;
+}
+
+function DeleteHelp(){
+  const [open,setOpen]=useState(false);
+  const item=(t:string,d:string)=><li style={{marginTop:5}}><strong>{t}:</strong> {d}</li>;
+  return <div style={{marginBottom:12}}>
+    <button type="button" className="button button-quiet" aria-expanded={open} aria-controls="delete-debt-help" onClick={()=>setOpen(v=>!v)} data-testid="tooltip-delete-debt" title="Qué hace cada opción" style={{minHeight:36,padding:'0 10px',fontSize:12,gap:6}}><CircleHelp size={14} aria-hidden="true"/> {open?'Ocultar ayuda':'¿Qué hace cada opción?'}</button>
+    {open&&<ul id="delete-debt-help" data-testid="text-delete-debt-help" style={{margin:'8px 0 0',padding:'12px 14px 12px 28px',borderRadius:12,background:'#f5f2ea',fontSize:12,lineHeight:1.55,color:'#4f5a52'}}>
+      {item('Eliminar y conservar los pagos','borra solo la programación; los movimientos ya apuntados se quedan.')}
+      {item('Eliminar también los pagos','borra la programación y sus movimientos (se guarda antes una versión en Ajustes → Historial).')}
+      {item('Cancelar','no cambia nada.')}
+    </ul>}
   </div>;
 }
 
