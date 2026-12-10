@@ -50,9 +50,9 @@ function App(){
   useEffect(()=>{if(deleted&&loc!='/dashboard'){if(deleteTimer.current)clearTimeout(deleteTimer.current);update(d=>({...d,movimientos:d.movimientos.filter(m=>m.id!==deleted.id)}));setDeleted(null);}},[loc]);
   useEffect(()=>{if(user&&readyFor===user.id){const d=generarPendientes(data,hoyISO());if(d!==data)replace(d);}},[user?.id,readyFor,data]);
   useEffect(()=>{if(!user||readyFor!==user.id)return;const timer=window.setInterval(()=>{const next=generarPendientes(data,hoyISO());if(next!==data)replace(next);},60_000);return()=>window.clearInterval(timer);},[user?.id,readyFor,data]);
-  const login=async(alias:string,email:string,create:boolean)=>{
+  const login=async(alias:string,email:string,create:boolean,remember:boolean)=>{
     if(!alias.trim()||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())){show('Revisa el alias y escribe un correo válido.','error');return;}
-    try{const u=create?await crearUsuario(alias,email):await accederUsuario(alias,email);setUser(u);setLoc('/registro');show(create?'Tu espacio local está listo.':'Bienvenida de nuevo.');}
+    try{const u=create?await crearUsuario(alias,email,remember):await accederUsuario(alias,email,remember);setUser(u);setLoc('/registro');show(create?'Tu espacio local está listo.':'Bienvenida de nuevo.');}
     catch(e){show(e instanceof Error?e.message:'No se pudo abrir el espacio local.','error');}
   };
   const commitDelete=(id=deleted?.id)=>{if(!id)return;update(d=>({...d,movimientos:d.movimientos.filter(m=>m.id!==id)}));setDeleted(current=>current?.id===id?null:current);};
@@ -278,9 +278,9 @@ function DebtProgress({debt,data}:{debt:Regla;data:DatosUsuario}){
   </div>;
 }
 
-function Welcome({onLogin}:{onLogin:(alias:string,email:string,create:boolean)=>void}){
-  const [mode,setMode]=useState<'inicio'|'crear'|'acceder'>('inicio'),[alias,setAlias]=useState(''),[email,setEmail]=useState('');
-  const submit=(e:FormEvent)=>{e.preventDefault();onLogin(alias,email,mode==='crear');};
+function Welcome({onLogin}:{onLogin:(alias:string,email:string,create:boolean,remember:boolean)=>void}){
+  const [mode,setMode]=useState<'inicio'|'crear'|'acceder'>('inicio'),[alias,setAlias]=useState(''),[email,setEmail]=useState(''),[remember,setRemember]=useState(false);
+  const submit=(e:FormEvent)=>{e.preventDefault();onLogin(alias,email,mode==='crear',remember);};
   return <div style={{maxWidth:1160,margin:'0 auto',padding:'24px 25px 20px'}}>
     <header style={{display:'flex',alignItems:'center',justifyContent:'space-between',height:60}}>
       <div style={{display:'flex',alignItems:'center',gap:10}}><span style={{width:34,height:34,display:'grid',placeItems:'center',borderRadius:12,background:'#285b49',color:'#f4ecda'}}><Wallet size={18}/></span><span className="display" style={{fontWeight:800,fontSize:18}}>Casa en orden</span></div>
@@ -299,6 +299,8 @@ function Welcome({onLogin}:{onLogin:(alias:string,email:string,create:boolean)=>
           <label className="field-label" htmlFor="alias">Alias</label><input id="alias" autoComplete="nickname" className="field" value={alias} onChange={e=>setAlias(e.target.value)} placeholder="Cómo te llamamos" data-testid="input-alias"/>
           <label className="field-label" htmlFor="email" style={{marginTop:14}}>Correo electrónico</label><input id="email" type="email" autoComplete="email" className="field" value={email} onChange={e=>setEmail(e.target.value)} placeholder="tu@correo.es" data-testid="input-email"/>
           <p style={{fontSize:12,lineHeight:1.5,color:'#737c73',margin:'12px 0 15px'}}>No hay contraseña. El alias ayuda a cifrar tus datos; no es un secreto ni una protección fuerte si alguien tiene acceso al dispositivo.</p>
+          <label style={{display:'flex',alignItems:'center',gap:9,fontSize:13}}><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)} aria-describedby="remember-help" data-testid="checkbox-remember-device"/> Recordar este dispositivo</label>
+          <p id="remember-help" style={{fontSize:12,lineHeight:1.5,color:'#737c73',margin:'5px 0 15px'}}>Tu alias quedará guardado en este navegador y quien lo use podrá entrar.</p>
           <button className="button button-primary" type="submit" style={{width:'100%'}} data-testid="button-submit-identity">{mode==='crear'?'Crear espacio local':'Acceder'} <ArrowRight size={16}/></button>
         </form>}
         <div style={{display:'flex',gap:22,marginTop:33,flexWrap:'wrap'}}>{[['01','Anota en un instante'],['02','Entiende tus hábitos'],['03','Guarda una copia local']].map(x=><div key={x[0]} style={{display:'flex',gap:9,alignItems:'center'}}><span className="mono" style={{fontSize:11,color:'#c17c5b'}}>{x[0]}</span><span style={{fontSize:12,color:'#5f6f65'}}>{x[1]}</span></div>)}</div>
@@ -749,7 +751,7 @@ function Settings({data,update,replace,user,show,onDeleted}:{data:DatosUsuario;u
     </section>;
   };
   return <div className="page-enter">
-    <div style={{marginBottom:19}}><div className="eyebrow">TU ESPACIO LOCAL</div><h1 className="display" style={{fontSize:'clamp(31px,5vw,42px)',margin:'4px 0'}}>Configuración</h1><p style={{margin:'5px 0 0',fontSize:13,color:'#737c73'}}>Todo se guarda cifrado y separado en este dispositivo.</p><div role="note" data-testid="text-local-encryption-limitation" style={{marginTop:12,padding:'11px 13px',borderRadius:12,background:'#efe9db',fontSize:11,lineHeight:1.55,color:'#667267'}}>Usamos tu alias para derivar la clave de cifrado. Un alias no es una contraseña ni un secreto: no brinda protección fuerte frente a alguien que conozca el alias y tenga acceso a este dispositivo o a una copia.</div></div>
+    <div style={{marginBottom:19}}><div className="eyebrow">TU ESPACIO LOCAL</div><h1 className="display" style={{fontSize:'clamp(31px,5vw,42px)',margin:'4px 0'}}>Configuración</h1><p style={{margin:'5px 0 0',fontSize:13,color:'#737c73'}}>Todo se guarda cifrado y separado en este dispositivo.</p><div role="note" data-testid="text-local-encryption-limitation" style={{marginTop:12,padding:'11px 13px',borderRadius:12,background:'#efe9db',fontSize:11,lineHeight:1.55,color:'#667267'}}>Usamos tu alias para derivar la clave de cifrado. Un alias no es una contraseña ni un secreto: no brinda protección fuerte frente a alguien que conozca el alias y tenga acceso a este dispositivo o a una copia. Si marcaste «Recordar este dispositivo», el alias queda guardado en este navegador y quien lo use podrá entrar hasta que pulses «Salir».</div></div>
     <div style={{display:'grid',gridTemplateColumns:'190px minmax(0,1fr)',gap:16,alignItems:'start'}}>
       <nav aria-label="Secciones de configuración" style={{display:'grid',gap:4,position:'sticky',top:84}}>{categoryTabs.map(t=><button key={t.id} onClick={()=>setTab(t.id)} data-testid={`settings-tab-${t.id}`} className={tab===t.id?'nav-active':''} style={{display:'flex',alignItems:'center',gap:9,textAlign:'left',border:0,borderRadius:12,padding:'11px 12px',background:tab===t.id?'#e5eee8':'transparent',color:t.id==='peligro'?'#a95348':'#66736a',fontSize:12,fontWeight:700}}>{t.icon}{t.name}</button>)}</nav>
       <div style={{minWidth:0}}>{renderTab()}</div>

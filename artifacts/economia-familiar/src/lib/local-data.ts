@@ -3,6 +3,7 @@ import { datosVacios, type DatosUsuario } from './model';
 type UsuarioIndexado = { id: string; hash: string; salt: string; iv: string; contenido: string };
 const KEY_INDEX = 'economia-familiar:index:v1';
 const KEY_SESSION = 'economia-familiar:sesion:v1';
+const KEY_REMEMBERED = 'economia-familiar:sesion-recordada:v1';
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const toB64 = (v: Uint8Array) => {
@@ -37,8 +38,10 @@ function persist(users: UsuarioIndexado[]) { localStorage.setItem(KEY_INDEX,JSON
 export async function identidadHash(alias: string, correo: string) {
   return digest(`${alias.normalize('NFKC').trim().toLocaleLowerCase('es')}|${correo.trim().toLocaleLowerCase('es')}`);
 }
-function guardarSesion(user: {id:string;alias:string}) {
+function guardarSesion(user: {id:string;alias:string}, recordar: boolean) {
   sessionStorage.setItem(KEY_SESSION,JSON.stringify(user));
+  if(recordar)localStorage.setItem(KEY_REMEMBERED,JSON.stringify(user));
+  else localStorage.removeItem(KEY_REMEMBERED);
 }
 function leerSesion(raw: string|null): {id:string;alias:string}|null {
   if(!raw)return null;
@@ -50,33 +53,34 @@ function leerSesion(raw: string|null): {id:string;alias:string}|null {
 export async function existeUsuario(alias: string, correo: string) {
   const h=await identidadHash(alias,correo); return index().some(u=>u.hash===h);
 }
-export async function crearUsuario(alias: string, correo: string) {
+export async function crearUsuario(alias: string, correo: string, recordar=false) {
   const hash=await identidadHash(alias,correo);
   const users=index();
   if(users.some(u=>u.hash===hash)) throw new Error('Ya existe una cuenta con ese alias y correo.');
   const id=crypto.randomUUID();
   const crypt=await cipher(JSON.stringify(datosVacios()),alias);
   users.push({id,hash,...crypt}); persist(users);
-  guardarSesion({id,alias});
+  guardarSesion({id,alias},recordar);
   return {id,alias};
 }
-export async function accederUsuario(alias: string, correo: string) {
+export async function accederUsuario(alias: string, correo: string, recordar=false) {
   const h=await identidadHash(alias,correo);
   const user=index().find(u=>u.hash===h);
   if(!user) throw new Error('No encontramos esa combinación. Puedes crear un usuario nuevo.');
   await decipher(user,alias);
-  guardarSesion({id:user.id,alias});
+  guardarSesion({id:user.id,alias},recordar);
   return {id:user.id,alias};
 }
 export function sesionActual(): {id:string;alias:string}|null {
   try {
     // Versión antigua: el alias (clave de cifrado) quedaba en claro en localStorage. Se borra sin migrar.
     localStorage.removeItem(KEY_SESSION);
-    return leerSesion(sessionStorage.getItem(KEY_SESSION));
+    return leerSesion(sessionStorage.getItem(KEY_SESSION))??leerSesion(localStorage.getItem(KEY_REMEMBERED));
   } catch { return null; }
 }
 export function cerrarSesion() {
   localStorage.removeItem(KEY_SESSION);
+  localStorage.removeItem(KEY_REMEMBERED);
   sessionStorage.removeItem(KEY_SESSION);
 }
 export async function cargarDatos(id: string, alias: string): Promise<DatosUsuario> {
